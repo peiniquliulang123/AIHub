@@ -113,6 +113,8 @@ public class OpenAiProxyService {
                     }
                     String payload = line.substring("data:".length()).trim();
                     if ("[DONE]".equals(payload)) {
+                        // 透传结束标记再关流：OpenAI 兼容客户端依赖 [DONE] 判断流结束
+                        emitter.send(SseEmitter.event().data("[DONE]"));
                         emitter.complete();
                         return;
                     }
