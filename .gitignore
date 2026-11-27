@@ -1,0 +1,22 @@
+# build
+target/
+*.class
+*.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# logs & env
+logs/
+*.log
+.env
+application-local.yml
+
+# os
+.DS_Store
+Thumbs.db
