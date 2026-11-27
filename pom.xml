@@ -20,6 +20,7 @@
 
   <modules>
     <module>aihub-gateway</module>
+    <module>aihub-rag</module>
   </modules>
 
   <properties>
