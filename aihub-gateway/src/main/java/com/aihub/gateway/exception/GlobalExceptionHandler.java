@@ -19,6 +19,17 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    @ExceptionHandler(RateLimitException.class)
+    public ResponseEntity<Map<String, Object>> handleRateLimit(RateLimitException e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(e.retryAfterSeconds()))
+                .body(Map.of(
+                        "error", Map.of(
+                                "message", safeMessage(e),
+                                "type", "rate_limit_error",
+                                "code", "rate_limit_exceeded")));
+    }
+
     @ExceptionHandler(UpstreamException.class)
     public ResponseEntity<Map<String, Object>> handleUpstream(UpstreamException e) {
         log.warn("gateway error: {}", e.getMessage());

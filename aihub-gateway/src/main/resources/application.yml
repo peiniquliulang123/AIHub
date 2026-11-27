@@ -35,3 +35,20 @@ aihub:
       zhipu:
         base-url: https://open.bigmodel.cn/api/paas/v4
         api-key: ${ZHIPU_API_KEY:}
+    # W2 入站限流：令牌桶，apiKey+model 维度；容量=qpm（允许分钟级突发），补充速率=qpm/60
+    # 配置 redis-url 后切换为 Redis Lua 实现（多实例共享配额），否则为内存实现（单实例）
+    rate-limit:
+      enabled: true
+      default-qpm: 120
+      model-qpm:
+        qwen-max: 60
+      # redis-url: redis://localhost:6379
+    # W2 降级链：主供应商熔断/重试耗尽后按顺序切换备用供应商（模型名同步映射）
+    fallbacks: {}
+    #  dashscope:
+    #    - provider: deepseek
+    #      model: deepseek-chat
+    # W2 用量计量：异步批量 JSONL 落盘（部署阶段可切换 ClickHouse sink，接口不变）
+    usage:
+      enabled: true
+      path: logs/usage.jsonl
