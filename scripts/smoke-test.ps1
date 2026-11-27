@@ -1,8 +1,8 @@
-# AIHub 网关端到端冒烟测试
-# 用法：
-#   pwsh scripts/smoke-test.ps1 -ApiKey sk-你的百炼Key
+﻿# AIHub 网关端到端冒烟测试
+# 用法（在仓库根目录执行，PowerShell 5.1 / 7 均兼容）：
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test.ps1 -ApiKey sk-你的百炼Key
 # 前置：先构建 jar：mvn -pl aihub-gateway package -DskipTests
-# 流程：启动网关（随机临时端口） -> 鉴权 401 测试 -> SSE 流式测试 -> 非流式测试 -> 自动关闭
+# 流程：启动网关 -> 鉴权 401 测试 -> SSE 流式测试 -> 非流式测试 -> 自动关闭
 
 param(
     [Parameter(Mandatory = $true)][string]$ApiKey,
@@ -22,9 +22,10 @@ $env:DASHSCOPE_API_KEY = $ApiKey
 $env:AIHUB_API_KEY = 'sk-aihub-local-dev'
 
 # 3. 启动网关（优先 JAVA_HOME，PATH 里的 java 可能是 1.8）
-$java = if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
-    Join-Path $env:JAVA_HOME 'bin\java.exe'
-} else { 'java' }
+$java = 'java'
+if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
+    $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
+}
 $proc = Start-Process -FilePath $java `
     -ArgumentList @('-jar', $jar.FullName, "--server.port=$Port") `
     -PassThru -WindowStyle Hidden
@@ -59,16 +60,21 @@ try {
     if ($codeA -eq 401) { Write-Host '[PASS] 鉴权拦截: 未带 key 返回 401' }
     else { Write-Host "[FAIL] 鉴权拦截: 期望 401 实际 $codeA" }
 
-    # 6. 测试 B：SSE 流式
+    # 6. 测试 B：SSE 流式（逐 chunk 解析，拼接 delta.content）
     $streamBodyFile = New-Body '{"model":"qwen-plus","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"用一句话介绍你自己"}]}'
     $out = curl.exe -N -s -X POST "$base/v1/chat/completions" `
         -H 'Content-Type: application/json' -H 'Authorization: Bearer sk-aihub-local-dev' `
         --data-binary "@$streamBodyFile"
     $chunks = @($out | Where-Object { $_ -match '^data:' -and $_ -notmatch '\[DONE\]' })
     $done = [bool]($out | Where-Object { $_ -match '\[DONE\]' })
+    $content = ''
+    foreach ($c in $chunks) {
+        $json = ($c -replace '^data:\s*', '') | ConvertFrom-Json
+        if ($json.choices -and $json.choices[0].delta.content) {
+            $content += $json.choices[0].delta.content
+        }
+    }
     if ($chunks.Count -gt 0 -and $done) {
-        $payload = ($chunks | ForEach-Object { $_ -replace '^data:\s*', '' }) -join '' | ConvertFrom-Json
-        $content = ($payload.choices | ForEach-Object { $_.delta.content }) -join ''
         Write-Host "[PASS] SSE 流式: $($chunks.Count) 个 chunk + [DONE]，回答: $content"
     } else {
         Write-Host "[FAIL] SSE 流式: chunks=$($chunks.Count) done=$done 原始输出如下"
