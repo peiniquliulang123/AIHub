@@ -8,9 +8,10 @@
 
 - 🚪 **模型网关（W1-W2 已实现）**：OpenAI 兼容协议统一接入 Qwen / DeepSeek / GLM；SSE 流式透传；令牌桶限流（apiKey+model 维度，内存实现，Redis Lua 实现就绪待接入）；Resilience4j 按供应商熔断 + 备用模型降级链；上游 429/5xx 指数退避重试（尊重 Retry-After）；用量异步批量落盘（JSONL，首 token 延迟 / tokens / 供应商全记录）
 - 📚 **知识库 RAG（W3-W4 已实现）**：Tika 解析（PDF/Word/MD/TXT）→ 结构化切片（Markdown 标题路径作上下文）→ text-embedding-v3 (1024维) 向量化；**双路召回**：内嵌向量库（余弦）+ Lucene BM25（SmartCN 分词）→ **RRF 融合（k=60）** → gte-rerank-v2 精排（未开通自动降级 RRF）；答案带 [n] 引用溯源（精确到小节标题路径）
-- 🧩 **工作流编排**（W6-W7 规划中）：自研 DSL 与 DAG 调度引擎，支持并行分支、条件分支、节点级超时重试、断点恢复；执行事件 SSE 实时推送
-- 🤖 **Agent**（W7 规划中）：Function Calling 任务循环 + MCP 协议接入工具市场；多轮记忆（窗口 + 滚动摘要）
-- 📊 **评测体系**（W5 下一步）：自建评测集，指标 recall@k / MRR / 答案正确性（LLM-as-judge + 人工抽检校准）；消融实验报告（去 Reranker / 去 BM25 / 缓存开关对比）
+- 🧩 **工作流编排（W6 代码完成，待端到端验收）**：自研 DSL + DAG 前沿调度引擎，支持并行分支、条件分支（未选中分支 SKIPPED 传播）、断点恢复（保留 SUCCEEDED 输出重跑其余）；节点执行器 SPI（start/template/llm/knowledge_retrieval）
+- 🤖 **Agent（W7 代码完成，待端到端验收）**：Function Calling 任务循环（工具结果回填自纠错、轮次耗尽强制收尾）+ **MCP 协议**（自托管 MCP Server 暴露知识库检索工具 + MCP Client 握手/工具发现/调用）+ 多轮窗口记忆；trace 逐步记录工具调用明细
+- 📊 **评测体系（W5 代码完成，待端到端验收）**：LLM 从切片生成评测集（记录 golden chunk）、recall@5 / MRR@10 / LLM-as-judge 答案正确率、**四种检索模式消融对比**（FULL/NO_RERANK/VECTOR_ONLY/BM25_ONLY）
+- 📋 **[开发进度与交接文档](docs/PROGRESS.md)**：精确到验证程度的完成度、待办优先级、环境与踩坑清单
 
 ## 🏗 架构
 
@@ -91,9 +92,9 @@ Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Bo
 - [x] W2 网关治理：令牌桶限流 + 熔断降级 + 429 重试 + 用量计量
 - [x] W3 知识库入库链路（Tika 解析 → 结构化切片 → 向量化 → 状态机）
 - [x] W4 混合检索（BM25+向量 RRF 融合 + Reranker 精排）+ 引用溯源 + 对话应用
-- [ ] W5 评测框架与基线报告（300 条评测集 + 消融实验）
-- [ ] W6 工作流 DSL + DAG 调度引擎
-- [ ] W7 断点恢复 + Agent（FC + MCP）
+- [x] W5 评测框架代码（数据集生成 + 指标 + 四模式消融）→ ⏳ 待端到端验收并回填下方评测表
+- [x] W6 工作流 DSL + DAG 调度引擎（并行/条件/断点恢复）→ ⏳ 待端到端验收
+- [x] W7 Agent（FC 循环 + MCP Server/Client + 窗口记忆）→ ⏳ 待端到端验收
 - [ ] W8 语义缓存 + 一键部署 + v0.1.0
 - [ ] 部署阶段：Docker Compose（Milvus/ES/MySQL/ClickHouse/Kafka）+ Vue3 管理台 + JDK 21 虚拟线程
 
