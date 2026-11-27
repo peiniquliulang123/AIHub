@@ -13,7 +13,12 @@ public record RagProperties(
         List<String> apiKeys,
         Gateway gateway,
         Dashscope dashscope,
-        Rag rag) {
+        Rag rag,
+        Agent agent) {
+
+    /** Agent 配置：MCP 自托管服务器地址 + FC 循环轮次上限 */
+    public record Agent(String mcpServerUrl, Boolean mcpEnabled, Integer maxRounds) {
+    }
 
     /** 生成阶段：所有对话请求经 aihub-gateway 转发 */
     public record Gateway(String baseUrl, String apiKey, String model) {
@@ -59,6 +64,16 @@ public record RagProperties(
         String rerankModel = dashscope.rerankModel() == null ? "gte-rerank-v2" : dashscope.rerankModel();
         Boolean rerankOn = dashscope.rerankEnabled() == null ? false : dashscope.rerankEnabled();
         return new Dashscope(base, key, embModel, dims, rerankUrl, rerankModel, rerankOn);
+    }
+
+    public Agent effectiveAgent() {
+        if (agent == null) {
+            return new Agent("http://localhost:18081/mcp", true, 5);
+        }
+        return new Agent(
+                agent.mcpServerUrl() == null ? "http://localhost:18081/mcp" : agent.mcpServerUrl(),
+                agent.mcpEnabled() == null ? true : agent.mcpEnabled(),
+                agent.maxRounds() == null ? 5 : agent.maxRounds());
     }
 
     public Rag effectiveRag() {

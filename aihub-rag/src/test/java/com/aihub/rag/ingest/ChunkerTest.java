@@ -14,7 +14,7 @@ import com.aihub.rag.config.RagProperties;
  */
 class ChunkerTest {
 
-    private final Chunker chunker = new Chunker(new RagProperties(null, null, null, null)); // 默认参数
+    private final Chunker chunker = new Chunker(new RagProperties(null, null, null, null, null)); // 默认参数
 
     @Test
     void markdownHeadingsBecomeTitlePaths() {

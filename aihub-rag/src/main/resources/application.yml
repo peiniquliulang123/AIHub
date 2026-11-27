@@ -43,3 +43,8 @@ aihub:
       rerank-top-n: 5
       final-top-n: 4
       embedding-batch-size: 10
+    # W7 Agent：MCP 自托管服务器（本应用内暴露 kb_search 工具）+ FC 循环轮次上限
+    agent:
+      mcp-server-url: ${AIHUB_MCP_SERVER_URL:http://localhost:18081/mcp}
+      mcp-enabled: true
+      max-rounds: 5
