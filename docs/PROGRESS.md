@@ -255,8 +255,48 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 - 提交历史：9 个提交（W1 骨架 → 冒烟脚本 → [DONE] 修复 → W2 网关治理 → W3-W4 RAG → 实现状态文档 → 根 pom 修复）
 - 本次待提交：W5 评测 / W6 工作流 / W7 Agent / 变量解析修复 / 三个样例文档 / 本进度文档
 
-## 十二、验收命令速查（供接手者复制）
+## 十二、Windows 主机复验记录（2026-11-28，第二接任者）
 
+Codex 上一轮在 macOS arm64 + PowerShell 7 上完成验证。以下为**在目标 Windows 主机（PS 5.1 / JDK 17 / Maven 3.9.9）上的独立复验结果**：
+
+### 复验通过项
+
+| 项目 | 结果 |
+|---|---|
+| `mvn -B -ntp test` | ✅ 65 项全绿（网关 4 + RAG 61），实测约 40s |
+| `mvn -B -ntp package -DskipTests` | ✅ 两 jar 构建成功（gateway 28.9MB / rag 77.1MB） |
+| 6 个 `.ps1` 脚本 BOM + PS 5.1 语法 | ✅ 全部带 UTF-8 BOM、解析 0 错误 |
+| **真实模型 RAG 全链路**（`smoke-test-rag.ps1` + 真实百炼 Key） | ✅ 8/8 PASS：入库 4 切片、E203 问答命中事实带 `[1]` 引用、SSE sources+28 chunk+[DONE] |
+| **真实模型四模式评测**（`smoke-test-eval.ps1` + 真实 Key） | ✅ 流程跑通：3 文档 12 切片 → 10 条用例 → 四模式报告，见下方「评测发现」 |
+
+### 复验发现的问题（已修复 / 待处理）
+
+**已修复：PS 5.1 下 JSON 响应中文乱码（双重编码）**
+
+- 现象：`logs/eval-report-*.json` 中 question / goldenAnswer 全是 mojibake；`Invoke-RestMethod` 取回的模型回答中文同样乱码。
+- 根因：PS 5.1 的 `Invoke-RestMethod` 对 `Content-Type: application/json`（无 charset 声明）默认按 ISO-8859-1 解码；Spring Boot 3 默认不附加 charset。
+- 修复：两个 `application.yml` 的 `server.servlet.encoding` 设 `charset: UTF-8` + `force-response: true`（对所有客户端都是正确做法，非仅脚本 workaround）。
+- 验证：响应头变为 `application/json;charset=UTF-8`；PS 5.1 `Invoke-RestMethod` 读取中文名称长度正确（7 个汉字），curl 往返正常。
+
+**待处理（下一轮 P0 重点）：评测集难度过低，消融无区分度**
+
+- 实测数据（10 条用例，真实模型）：
+  | mode | recallAt5 | mrr10 | answerAccuracy | rerankApplied |
+  |---|---|---|---|---|
+  | FULL | 1.0 | 0.95 | 1.0 | 10/10 |
+  | NO_RERANK | 1.0 | 0.95 | — | 0 |
+  | VECTOR_ONLY | 1.0 | 0.95 | — | 0 |
+  | BM25_ONLY | 1.0 | 0.95 | — | 0 |
+- 判断：四模式完全相同 = 评测集无区分度。原因：① 语料仅 3 篇 12 切片；② 问题由单切片直接生成（如「E203告警表示什么」），字面高度重合，任何检索方式都能命中。
+- 结论：**这些数字不能用于简历宣称「RRF/Rerank 带来检索提升」**，只能作为「评测链路可复现」的证据。也不要为了得到漂亮差异而调参或改数字。
+- 改进方向（按性价比）：① 语料扩到 8-10 篇、覆盖更多设备/告警码/规程；② 问题生成 prompt 增加「改写为口语化提问，不得使用原文专有名词」；③ 增加多跳/跨文档问题与负样本（答案不在任何切片）用例；④ 增加同义改写与错别字变体用例，专门检验向量召回相对 BM25 的收益；⑤ 用例扩到 60+ 条后重跑，人工抽检 20%。
+
+### 复验环境备注
+
+- 本机 git 推送需代理：`git -c http.proxy=http://127.0.0.1:7897 push`（GitHub 直连间歇性 reset）。
+- Windows 上 `java` 在 PATH 中为 1.8，所有命令必须先设 `JAVA_HOME=D:\jdk17` 并把其 `bin` 前置到 PATH。
+
+## 十三、验收命令速查（供接手者复制）
 ```powershell
 # 预先将 JAVA_HOME 配置为 JDK 17+ 的实际安装目录
 $env:Path = "$env:JAVA_HOME\bin;" + $env:Path
