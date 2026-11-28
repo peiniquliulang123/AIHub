@@ -9,13 +9,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.stream.Collectors;
 
 import com.aihub.rag.chat.RagChatService;
 import com.aihub.rag.config.RagProperties;
 import com.aihub.rag.embed.EmbeddingClient;
 import com.aihub.rag.kb.Chunk;
 import com.aihub.rag.kb.Document;
+import com.aihub.rag.kb.DocumentStatus;
 import com.aihub.rag.store.InMemoryRagStore;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -25,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.stereotype.Component;
+import jakarta.annotation.PreDestroy;
 
 /**
  * 评测编排：
@@ -42,7 +43,6 @@ public class EvalService {
 
     private static final Logger log = LoggerFactory.getLogger(EvalService.class);
     private static final int MIN_CHUNK_CHARS = 60;
-    private static final int MAX_ROUNDS = 5; // 单条用例的检索+评分轮次上限（安全阀）
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "eval-worker");
@@ -77,18 +77,19 @@ public class EvalService {
         if (existing != null && EvalDataset.GENERATING.equals(existing.status())) {
             return false;
         }
+        List<Chunk> chunks = allChunks(kbId).stream()
+                .filter(c -> c.text() != null && c.text().strip().length() >= MIN_CHUNK_CHARS)
+                .toList();
         EvalDataset started = new EvalDataset(kbId, EvalDataset.GENERATING, null,
-                questionsPerChunk, List.of(), Instant.now(), null);
+                chunks.size() * questionsPerChunk, List.of(), Instant.now(), null);
         evalStore.saveDataset(started);
-        executor.submit(() -> generateDataset(kbId, questionsPerChunk));
+        executor.submit(() -> generateDataset(started, chunks, questionsPerChunk));
         return true;
     }
 
-    private void generateDataset(String kbId, int questionsPerChunk) {
+    private void generateDataset(EvalDataset started, List<Chunk> chunks, int questionsPerChunk) {
+        String kbId = started.kbId();
         try {
-            List<Chunk> chunks = allChunks(kbId).stream()
-                    .filter(c -> c.text() != null && c.text().strip().length() >= MIN_CHUNK_CHARS)
-                    .toList();
             List<EvalCase> cases = new ArrayList<>();
             for (Chunk chunk : chunks) {
                 for (int j = 0; j < questionsPerChunk; j++) {
@@ -99,8 +100,14 @@ public class EvalService {
                             continue;
                         }
                         question = stripNoise(question);
+                        if (question.isBlank()) {
+                            continue;
+                        }
                         String goldenAnswer = llm("根据资料片段回答下面的问题，不超过 100 字，只输出答案本身。\n\n资料片段：\n"
                                 + chunk.text() + "\n\n问题：" + question);
+                        if (goldenAnswer.isBlank()) {
+                            continue;
+                        }
                         cases.add(new EvalCase(UUID.randomUUID().toString(), question,
                                 List.of(chunk.id()), List.of(chunk.docId()), "fact", goldenAnswer));
                     } catch (Exception e) {
@@ -108,20 +115,25 @@ public class EvalService {
                     }
                 }
             }
+            if (cases.isEmpty()) {
+                throw new IllegalStateException("未生成有效评测用例，请确认存在 READY 且不少于 60 字的切片，并检查模型输出");
+            }
             evalStore.saveDataset(new EvalDataset(kbId, EvalDataset.READY, null,
-                    questionsPerChunk, cases, Instant.now(), Instant.now()));
+                    started.targetSize(), List.copyOf(cases), started.startedAt(), Instant.now()));
             log.info("[eval] 数据集生成完成: kbId={} cases={}", kbId, cases.size());
         } catch (Exception e) {
             log.error("[eval] 数据集生成失败: kbId={}", kbId, e);
             evalStore.saveDataset(new EvalDataset(kbId, EvalDataset.FAILED, e.getMessage(),
-                    questionsPerChunk, List.of(), Instant.now(), Instant.now()));
+                    started.targetSize(), List.of(), started.startedAt(), Instant.now()));
         }
     }
 
     private List<Chunk> allChunks(String kbId) {
         List<Chunk> out = new ArrayList<>();
         for (Document doc : store.docsOfKb(kbId)) {
-            out.addAll(store.chunksOfDoc(doc.id()));
+            if (doc.status() == DocumentStatus.READY) {
+                out.addAll(store.chunksOfDoc(doc.id()));
+            }
         }
         return out;
     }
@@ -129,39 +141,45 @@ public class EvalService {
     // ---------------------------------------------------------------- 消融运行
 
     public String startRun(String kbId, List<String> modes, boolean judge) {
+        // 启动前拒绝非法模式，并冻结请求，避免后台执行受到调用方修改影响。
+        List<String> selectedModes = modes.stream()
+                .map(RagChatService.RetrievalMode::valueOf).map(Enum::name).distinct().toList();
+        if (selectedModes.isEmpty()) {
+            throw new IllegalArgumentException("至少选择一种检索模式");
+        }
         EvalDataset dataset = evalStore.dataset(kbId);
         if (dataset == null || !EvalDataset.READY.equals(dataset.status()) || dataset.cases().isEmpty()) {
             throw new IllegalStateException("评测数据集不存在或未就绪，先生成数据集");
         }
         String runId = UUID.randomUUID().toString();
         evalStore.saveRun(new EvalRunRecord(runId, kbId, EvalRunRecord.RUNNING, null,
-                modes, judge, dataset.cases().size(), Instant.now(), null, null));
-        executor.submit(() -> runEval(runId, kbId, dataset, modes, judge));
+                selectedModes, judge, dataset.cases().size(), Instant.now(), null, null));
+        executor.submit(() -> runEval(runId, kbId, dataset, selectedModes, judge));
         return runId;
     }
 
     private void runEval(String runId, String kbId, EvalDataset dataset, List<String> modes, boolean judge) {
         try {
-            Map<String, double[]> accums = new LinkedHashMap<>(); // mode -> [recallSum, mrrSum, correctSum, count]
+            Map<String, double[]> accums = new LinkedHashMap<>(); // mode -> [recallSum, mrrSum, correctSum, count, rerankCount]
             int done = 0;
             for (EvalCase tc : dataset.cases()) {
-                float[] queryVec = embeddingClient.embed(List.of(tc.question()))[0];
+                float[] queryVec = modes.stream().anyMatch(m -> !m.equals("BM25_ONLY"))
+                        ? embeddingClient.embed(List.of(tc.question()))[0] : null;
                 Set<String> golden = Set.copyOf(tc.goldenChunkIds());
                 for (String modeName : modes) {
                     RagChatService.RetrievalMode mode = RagChatService.RetrievalMode.valueOf(modeName);
-                    List<String> ranked = ragChatService
-                            .retrieve(kbId, tc.question(), mode, queryVec)
-                            .rankedChunkIds();
-                    double[] acc = accums.computeIfAbsent(modeName, k -> new double[4]);
+                    RagChatService.RetrievalOutput retrieval = ragChatService
+                            .retrieve(kbId, tc.question(), mode, queryVec);
+                    List<String> ranked = retrieval.rankedChunkIds();
+                    double[] acc = accums.computeIfAbsent(modeName, k -> new double[5]);
                     acc[0] += EvalMetrics.recallAtK(ranked, golden, 5);
                     acc[1] += EvalMetrics.mrr(ranked, golden, 10);
                     acc[3] += 1;
-                }
-                if (judge && modes.contains(RagChatService.RetrievalMode.FULL.name())) {
-                    RagChatService.RagAnswer answer = ragChatService.answer(kbId, tc.question());
-                    double correct = judgeCorrect(tc.question(), tc.goldenAnswer(), answer.answer()) ? 1 : 0;
-                    double[] acc = accums.computeIfAbsent(RagChatService.RetrievalMode.FULL.name(), k -> new double[4]);
-                    acc[2] += correct;
+                    acc[4] += retrieval.rerankApplied() ? 1 : 0;
+                    if (judge && mode == RagChatService.RetrievalMode.FULL) {
+                        RagChatService.RagAnswer answer = ragChatService.answer(tc.question(), retrieval);
+                        acc[2] += judgeCorrect(tc.question(), tc.goldenAnswer(), answer.answer()) ? 1 : 0;
+                    }
                 }
                 done++;
                 if (done % 5 == 0) {
@@ -172,15 +190,14 @@ public class EvalService {
             Map<String, EvalRunRecord.ModeReport> report = new LinkedHashMap<>();
             for (Map.Entry<String, double[]> e : accums.entrySet()) {
                 double[] acc = e.getValue();
-                Double accuracy = acc[3] > 0 && acc[2] >= 0
-                        && modes.contains(RagChatService.RetrievalMode.FULL.name())
+                Double accuracy = judge && acc[3] > 0
                         && e.getKey().equals(RagChatService.RetrievalMode.FULL.name())
                         ? acc[2] / acc[3] : null;
                 report.put(e.getKey(), new EvalRunRecord.ModeReport(e.getKey(),
-                        acc[0] / acc[3], acc[1] / acc[3], accuracy, (int) acc[3]));
+                        acc[0] / acc[3], acc[1] / acc[3], accuracy, (int) acc[3], (int) acc[4]));
             }
             evalStore.saveRun(new EvalRunRecord(runId, kbId, EvalRunRecord.FINISHED, null,
-                    modes, judge, dataset.cases().size(), Instant.now(), Instant.now(), report));
+                    modes, judge, dataset.cases().size(), evalStore.run(runId).startedAt(), Instant.now(), report));
             log.info("[eval] 运行完成: runId={}", runId);
         } catch (Exception e) {
             log.error("[eval] 运行失败: runId={}", runId, e);
@@ -202,12 +219,15 @@ public class EvalService {
             int brace = out.indexOf('{');
             if (brace >= 0) {
                 JsonNode node = objectMapper.readTree(out.substring(brace));
-                return node.path("correct").asBoolean(false);
+                if (node.path("correct").isBoolean()) {
+                    return node.path("correct").booleanValue();
+                }
             }
-        } catch (Exception ignore) {
-            // fallthrough
+        } catch (java.io.IOException ignore) {
+            // 裁判解析失败由下方统一终止本次运行，不生成看似有效的分数。
         }
-        return out.contains("true");
+        // 格式错误是裁判失败，不能伪装成答错或因为解释中包含 true 就算答对。
+        throw new IllegalStateException("评测裁判未返回有效的 correct 布尔值");
     }
 
     // ---------------------------------------------------------------- LLM 工具
@@ -226,7 +246,12 @@ public class EvalService {
     }
 
     private String stripNoise(String text) {
-        return text == null ? "" : text.replaceFirst("^[\\d]+[.、）)]\\s*", "")
-                .replaceAll("^\"|\"$", "").strip();
+        return text == null ? "" : text.strip().replaceFirst("^\\d+[.、）)]\\s*", "")
+                .replaceAll("^[\"“]|[\"”]$", "").strip();
+    }
+
+    @PreDestroy
+    public void close() {
+        executor.shutdownNow();
     }
 }

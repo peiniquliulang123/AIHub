@@ -5,14 +5,21 @@ public class NodeRun {
 
     private final String nodeId;
     private final String type;
-    private NodeRunStatus status = NodeRunStatus.PENDING;
-    private int attempt = 0;
-    private String output;
-    private String error;
+    private volatile NodeRunStatus status = NodeRunStatus.PENDING;
+    private volatile int attempt = 0;
+    private volatile String output;
+    private volatile String error;
 
     public NodeRun(String nodeId, String type) {
         this.nodeId = nodeId;
         this.type = type;
+    }
+
+    public record Snapshot(String nodeId, String type, NodeRunStatus status, int attempt,
+                           String output, String error) { }
+
+    public Snapshot snapshot() {
+        return new Snapshot(nodeId, type, status, attempt, output, error);
     }
 
     public String nodeId() {

@@ -1,0 +1,9 @@
+.git
+**/target
+logs
+.env
+**/.env
+**/application-local.yml
+.idea
+.DS_Store
+*.log

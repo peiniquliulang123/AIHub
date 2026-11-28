@@ -2,21 +2,23 @@
 
 > Java 自研的企业级 AI 应用平台：**模型网关 → RAG 知识库 → 工作流编排 → Agent**，对标 Dify / 扣子（Coze）的核心链路，支持私有化部署，附带可复现的评测体系。
 
-上传企业文档，配置一个应用，即可获得带引用溯源的知识库问答；后续版本支持画布编排「检索 → 判断 → 工具调用」的自动化流程；所有模型调用经统一网关完成限流、熔断降级与成本计量。
+上传企业文档，即可获得带引用溯源的知识库问答；使用 DSL 编排「检索 → 生成 → 条件分支」流程；在同源管理台查看文档、Agent 工具轨迹和评测报告。对话生成经统一网关完成限流、熔断降级与用量计量。
 
 ## ✨ 功能特性
 
 - 🚪 **模型网关（W1-W2 已实现）**：OpenAI 兼容协议统一接入 Qwen / DeepSeek / GLM；SSE 流式透传；令牌桶限流（apiKey+model 维度，内存实现，Redis Lua 实现就绪待接入）；Resilience4j 按供应商熔断 + 备用模型降级链；上游 429/5xx 指数退避重试（尊重 Retry-After）；用量异步批量落盘（JSONL，首 token 延迟 / tokens / 供应商全记录）
 - 📚 **知识库 RAG（W3-W4 已实现）**：Tika 解析（PDF/Word/MD/TXT）→ 结构化切片（Markdown 标题路径作上下文）→ text-embedding-v3 (1024维) 向量化；**双路召回**：内嵌向量库（余弦）+ Lucene BM25（SmartCN 分词）→ **RRF 融合（k=60）** → gte-rerank-v2 精排（未开通自动降级 RRF）；答案带 [n] 引用溯源（精确到小节标题路径）
-- 🧩 **工作流编排（W6 代码完成，待端到端验收）**：自研 DSL + DAG 前沿调度引擎，支持并行分支、条件分支（未选中分支 SKIPPED 传播）、断点恢复（保留 SUCCEEDED 输出重跑其余）；节点执行器 SPI（start/template/llm/knowledge_retrieval）
-- 🤖 **Agent（W7 代码完成，待端到端验收）**：Function Calling 任务循环（工具结果回填自纠错、轮次耗尽强制收尾）+ **MCP 协议**（自托管 MCP Server 暴露知识库检索工具 + MCP Client 握手/工具发现/调用）+ 多轮窗口记忆；trace 逐步记录工具调用明细
-- 📊 **评测体系（W5 代码完成，待端到端验收）**：LLM 从切片生成评测集（记录 golden chunk）、recall@5 / MRR@10 / LLM-as-judge 答案正确率、**四种检索模式消融对比**（FULL/NO_RERANK/VECTOR_ONLY/BM25_ONLY）
+- 🧩 **工作流编排（W6 离线端到端验收通过）**：自研 DSL + DAG 前沿调度，支持并行汇聚、条件分支、进程内断点恢复、有界节点重试/超时；SSE 执行事件支持重放；节点执行器 SPI（start/template/llm/knowledge_retrieval）
+- 🤖 **Agent（W7 离线端到端验收通过）**：Function Calling 循环 + 实际 **MCP HTTP** 工具发现/调用 + 完整轮次窗口记忆；工具失败回填、轮次耗尽收尾、会话绑定知识库；SSE 输出工具轨迹与答案。内置巡检工具明确返回静态演示数据
+- 📊 **评测体系（W5 离线 HTTP 集成验收已补齐，真实模型质量待测）**：LLM 从切片生成评测集（记录 golden chunk）、recall@5 / MRR@10 / LLM-as-judge 答案正确率、**四种检索模式消融对比**（FULL/NO_RERANK/VECTOR_ONLY/BM25_ONLY）；报告记录精排实际生效次数，提供一键评测脚本
+- ⚡ **语义缓存（W8 已实现）**：归一化精确命中先于 embedding，相似问答按余弦阈值复用答案与引用；按知识库/资料版本/模型隔离，TTL + LRU 有界存储，提供命中统计；告警码或数值不同不共享答案，评测绕过缓存
+- 🖥️ **轻量管理台**：无额外前端依赖，随 RAG 服务提供知识库/上传/问答/Agent/工作流/评测/缓存页面；桌面及窄屏浏览器验收通过，密钥只留当前页面内存
 - 📋 **[开发进度与交接文档](docs/PROGRESS.md)**：精确到验证程度的完成度、待办优先级、环境与踩坑清单
 
 ## 🏗 架构
 
 ```
-  admin-web (Vue3, 规划) ─▶ aihub-rag ─▶ aihub-gateway ─▶ Qwen / DeepSeek / GLM
+  同源静态管理台 ─────────▶ aihub-rag ─▶ aihub-gateway ─▶ Qwen / DeepSeek / GLM
    （知识库/对话/编排 API）     │    ▲
                           入库  │    │ SSE
                             ▼    │
@@ -36,13 +38,28 @@
 | Rerank | ✅ gte-rerank-v2 真实调用（未开通/失败自动降级 RRF） | — |
 | 元数据存储 | ✅ 内存 | MySQL（表结构见设计文档第 4 节） |
 | 入库流水线 | ✅ 进程内异步状态机 | Kafka 独立 worker |
-| 前端管理台 | ⏳ 规划（REST API 已完备，curl 可验收） | Vue3 + Element Plus + Vue Flow |
+| 前端管理台 | ✅ 随 RAG jar 提供的静态单页，已浏览器验收 | Vue Flow 可视化画布为后续扩展 |
+| 语义缓存 | ✅ 有界内存，精确/语义命中、资料版本失效与统计 | 多实例共享缓存可替换 SemanticCache 实现 |
+| 部署 | ✅ 双服务 Dockerfile / Compose，健康检查与本机端口绑定 | 持久化数据库与独立中间件部署 |
 
 详细设计见 [docs/design/总体设计.md](docs/design/总体设计.md)；样例知识库文档见 [docs/sample/运维知识样例.md](docs/sample/运维知识样例.md)。
 
 ## 🚀 快速开始
 
-前置：JDK 17+、Maven 3.9+；百炼 API Key（新用户有免费额度）。
+推荐使用 Docker Compose：
+
+```sh
+cp .env.example .env
+# 编辑 .env，填写 DASHSCOPE_API_KEY 并设置 AIHUB_API_KEY
+docker compose up --build -d
+docker compose ps
+```
+
+Windows PowerShell 可用 `Copy-Item .env.example .env` 复制配置。打开 [管理台](http://localhost:18081/)，在顶部输入 `.env` 的 `AIHUB_API_KEY`（示例值 `sk-aihub-local-dev`），再创建知识库并上传文档。没有百炼 Key 时仍可启动页面、创建知识库和运行基础工作流，向量化及模型功能需要有效 Key。
+
+Compose 默认只向本机暴露 18080/18081；`docker compose down` 停止服务。镜像构建使用 `docker/maven-settings.xml` 的阿里云 Maven 镜像，两个应用共享构建与依赖缓存。**当前业务存储为内存，容器或 Java 服务重启会丢失知识库、索引、会话和运行记录**；命名卷仅保留网关用量日志。MySQL/Milvus/ES 等属于持久化部署升级，不能将当前恢复功能解释为跨重启恢复。
+
+本地开发前置：JDK 17+、Maven 3.9+；模型功能需要百炼 API Key。
 
 ```powershell
 # 0. 构建
@@ -56,8 +73,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test.ps1 -ApiK
 
 # 3. 手动体验 RAG 对话（另开终端，脚本跑完后服务已停；需手动启动两个 jar）
 $env:DASHSCOPE_API_KEY = "sk-xxx"
-java -jar aihub-gateway/target/aihub-gateway-0.1.0-SNAPSHOT.jar --server.port=18080 &
-java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081 &
+# 分别在两个终端运行，并在每个终端设置 DASHSCOPE_API_KEY
+java -jar aihub-gateway/target/aihub-gateway-0.1.0-SNAPSHOT.jar --server.port=18080
+java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 
 # 创建知识库并上传文档（PowerShell，body 用 UTF-8 文件避免引号/编码问题）
 $kb = Invoke-RestMethod -Method Post http://localhost:18081/v1/kb -Body (@{name='测试库'}|ConvertTo-Json) -ContentType 'application/json; charset=utf-8'
@@ -69,6 +87,24 @@ $chat = @{question='E203 告警怎么处理？'; stream=$false} | ConvertTo-Json
 Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Body $chat -ContentType 'application/json; charset=utf-8'
 ```
 
+若为本地 RAG 设置了 `AIHUB_RAG_API_KEY`，自托管 MCP 还需显式设置相同的 `AIHUB_MCP_API_KEY`；这是 MCP 端点专用凭证，配置外部 MCP URL 时应使用该端点自己的 Key。Compose 已配置两者一致。
+
+## 工作流、Agent 与缓存验收
+
+`mvn -B -ntp verify` 当前共 **65 项测试**（网关 4 + RAG 61），无需模型 Key。HTTP 集成使用实际入库/索引/调度/MCP 接口，本地模型协议桩提供确定性响应；不据此声称真实模型质量或生产吞吐。
+
+以下脚本针对已启动的服务；未传 KbId 时，工作流/Agent 脚本自行上传样例。真实模型会产生 API 调用。PowerShell 7 使用 `pwsh -NoProfile -File`，Windows PS 5.1 使用 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
+
+```powershell
+pwsh -NoProfile -File scripts/smoke-test-workflow.ps1 -ApiKey $env:AIHUB_RAG_API_KEY
+pwsh -NoProfile -File scripts/smoke-test-agent.ps1 -ApiKey $env:AIHUB_RAG_API_KEY
+pwsh -NoProfile -File scripts/smoke-test-cache.ps1 -ApiKey $env:AIHUB_RAG_API_KEY -KbId '<已入库知识库ID>'
+```
+
+工作流支持 `retry: {"max_attempts":2,"timeout_ms":30000}`，最多 5 次尝试，单次超时不超过 300000ms（包含队列等待）。`GET /v1/workflow/runs/{id}/events` 提供 `node_started/node_finished/run_finished` 等 SSE 事件，可用 `after` 参数或 `Last-Event-ID` 重放。生产 DSL 不注册测试用 `fail` 节点。
+
+缓存配置位于 `aihub.rag.cache`：`enabled=true`、`similarity-threshold=0.92`、`ttl-seconds=3600`、`max-entries=1000`。`GET /v1/cache/stats` 查看精确/语义命中、未命中、命中率和淘汰数；`DELETE /v1/cache` 清除答案，累计统计保留。开启 `logging.level.com.aihub.rag.cache=DEBUG` 可查看命中/未命中日志。阈值需要用真实语料校准，缓存命中不等于答案事实正确。
+
 关键设计决策：
 
 - 限流桶维度为什么是 apiKey+model？容量=qpm 允许分钟级突发、补充速率=qpm/60 的取舍
@@ -79,7 +115,31 @@ Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Bo
 
 ## 📊 评测报告
 
-（占位：W5 结束时回填消融实验表格，含评测集构建方法）
+W5 已有不依赖 API Key 的回归测试和 HTTP 集成测试（模型端点使用本地协议桩），用于检查入库、生成评测集、四模式评测和报告契约。**这些结果不能作为真实模型质量或消融收益的数据。**
+
+真实评测使用 `docs/sample/` 下三份运维文档，先等待全部入库 READY，再从不少于 60 字的切片生成问题与标准答案，保存来源 chunk/doc ID。应人工抽检生成的 QA；合成问题与单片来源不覆盖多跳和所有等价答案来源。
+
+```powershell
+mvn -B -ntp verify
+# 事先在本机设置 DASHSCOPE_API_KEY；密钥不写进脚本和报告
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-eval.ps1
+# macOS / Linux 安装 PowerShell 7 后：
+# pwsh -NoProfile -File scripts/smoke-test-eval.ps1
+# 可选：-NoJudge（只测检索）、-QuestionsPerChunk 2、-ReportPath logs/eval-report.json
+```
+
+脚本启动并清理网关/RAG 进程，上传样例、轮询生成与运行状态，输出四模式报告，并将原始数据集和报告保存在 `logs/eval-report-*.json`（已 gitignore）。默认使用 qwen-plus / text-embedding-v3 / gte-rerank-v2，会产生真实 API 调用；`-NoJudge` 仍需模型生成 QA。
+
+| 模式 | recall@5 | MRR@10 | 答案正确率 | 精排生效次数 |
+|---|---|---|---|---|
+| FULL | 待真实评测 | 待真实评测 | 待真实评测 | 待真实评测 |
+| NO_RERANK | 待真实评测 | 待真实评测 | — | 0 |
+| VECTOR_ONLY | 待真实评测 | 待真实评测 | — | 0 |
+| BM25_ONLY | 待真实评测 | 待真实评测 | — | 0 |
+
+指标口径：每个问题只有一个 golden chunk，recall@5 是前五名命中率（多来源用例沿用「命中任一有效来源」口径）；MRR@10 是首个相关切片在前十名中的排名倒数，未命中记 0，按用例平均。评测排名与回答引用条数分开，默认回答最多引用 4 条。查询向量跨模式复用，BM25_ONLY 不调用向量服务。答案正确率仅在 `judge=true` 的 FULL 模式计算，其他情况为 `null`，不代表 0%。
+
+`rerankAppliedCount < caseCount` 表示 FULL 部分或全部回退到 RRF，必须披露降级后再解释消融结果。小样本中 FULL 未优于单路或 NO_RERANK 也是有效观察，应先检查语料覆盖与人工标注，不预设提升结论。
 
 ## ⚠️ Non-Goals
 
@@ -92,11 +152,12 @@ Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Bo
 - [x] W2 网关治理：令牌桶限流 + 熔断降级 + 429 重试 + 用量计量
 - [x] W3 知识库入库链路（Tika 解析 → 结构化切片 → 向量化 → 状态机）
 - [x] W4 混合检索（BM25+向量 RRF 融合 + Reranker 精排）+ 引用溯源 + 对话应用
-- [x] W5 评测框架代码（数据集生成 + 指标 + 四模式消融）→ ⏳ 待端到端验收并回填下方评测表
-- [x] W6 工作流 DSL + DAG 调度引擎（并行/条件/断点恢复）→ ⏳ 待端到端验收
-- [x] W7 Agent（FC 循环 + MCP Server/Client + 窗口记忆）→ ⏳ 待端到端验收
-- [ ] W8 语义缓存 + 一键部署 + v0.1.0
-- [ ] 部署阶段：Docker Compose（Milvus/ES/MySQL/ClickHouse/Kafka）+ Vue3 管理台 + JDK 21 虚拟线程
+- [x] W5 评测框架 + 指标回归 + 离线 HTTP 集成验收 + 一键真实评测脚本 → ⏳ 待配置 Key 执行真实模型评测并回填上方表格
+- [x] W6 工作流 DSL + DAG 调度（并行/条件/进程内恢复/重试/超时/SSE）+ 离线 HTTP/脚本/页面验收
+- [x] W7 Agent（FC 循环 + MCP HTTP + 窗口记忆）+ 离线 HTTP/脚本/页面验收
+- [x] W8 语义缓存 + 轻量管理台 + 双服务 Compose
+- [ ] v0.1.0 发布：真实模型评测与人工校准、代表性压测、发布打包
+- [ ] 持久化部署升级：MySQL/Milvus/ES/ClickHouse/Kafka/Redis；可视化画布与 JDK 21 虚拟线程
 
 ## License
 

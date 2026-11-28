@@ -11,6 +11,7 @@ import com.aihub.rag.eval.EvalStore;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -52,8 +53,9 @@ public class EvalController {
     public ResponseEntity<Object> generate(@PathVariable String kbId,
                                            @RequestBody(required = false) GenerateDatasetReq req) {
         requireKb(kbId);
-        int qpc = req == null || req.questionsPerChunk() == null ? 1 : req.questionsPerChunk();
-        boolean started = evalService.startDatasetGeneration(kbId, Math.min(Math.max(qpc, 1), 3));
+        int qpc = req == null || req.questionsPerChunk() == null ? 1
+                : Math.min(Math.max(req.questionsPerChunk(), 1), 3);
+        boolean started = evalService.startDatasetGeneration(kbId, qpc);
         if (!started) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("error", "数据集正在生成中，请稍后查询"));
@@ -93,6 +95,16 @@ public class EvalController {
         return evalStore.runs().values().stream()
                 .filter(r -> r.kbId().equals(kbId))
                 .toList();
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Object> invalidRequest(IllegalArgumentException error) {
+        return ResponseEntity.badRequest().body(Map.of("error", error.getMessage()));
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Object> notReady(IllegalStateException error) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", error.getMessage()));
     }
 
     private void requireKb(String kbId) {

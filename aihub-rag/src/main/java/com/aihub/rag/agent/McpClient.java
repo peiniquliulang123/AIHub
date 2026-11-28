@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
 
 /**
  * MCP 客户端：连接 MCP Server（本应用自托管或其他实现），完成
@@ -38,11 +39,14 @@ public class McpClient {
 
     private final RagProperties properties;
     private final ObjectMapper objectMapper;
+    private final String apiKey;
     private final AtomicLong requestId = new AtomicLong();
 
-    public McpClient(RagProperties properties, ObjectMapper objectMapper) {
+    public McpClient(RagProperties properties, ObjectMapper objectMapper,
+                     @Value("${aihub.rag.agent.mcp-api-key:}") String apiKey) {
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.apiKey = apiKey;
     }
 
     /** MCP 工具定义（name/description/inputSchema） */
@@ -83,8 +87,14 @@ public class McpClient {
 
     /** 调用 MCP 工具，返回拼接后的文本内容 */
     public String callTool(String name, Map<String, Object> args) {
+        if (!enabled()) {
+            throw new IllegalStateException("MCP 未启用");
+        }
         String url = properties.effectiveAgent().mcpServerUrl();
         JsonNode result = rpc(url, "tools/call", Map.of("name", name, "arguments", args));
+        if (result.path("isError").asBoolean(false)) {
+            throw new IllegalStateException("MCP 工具执行失败: " + result.path("content"));
+        }
         StringBuilder sb = new StringBuilder();
         for (JsonNode part : result.path("content")) {
             if ("text".equals(part.path("type").asText())) {
@@ -105,19 +115,25 @@ public class McpClient {
             if (params != null) {
                 body.put("params", params);
             }
-            HttpRequest request = HttpRequest.newBuilder()
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .timeout(Duration.ofSeconds(15))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json, text/event-stream")
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
-                    .build();
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
+            authenticate(builder);
+            HttpRequest request = builder.build();
             HttpResponse<String> resp =
                     httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 throw new IllegalStateException("MCP HTTP " + resp.statusCode() + ": " + resp.body());
             }
             JsonNode root = objectMapper.readTree(resp.body());
+            if (!"2.0".equals(root.path("jsonrpc").asText())
+                    || !root.path("id").isIntegralNumber()
+                    || root.path("id").longValue() != ((Number) body.get("id")).longValue()) {
+                throw new IllegalStateException("MCP 响应版本或请求 id 不匹配");
+            }
             if (root.has("error")) {
                 throw new IllegalStateException("MCP error: " + root.path("error").path("message").asText());
             }
@@ -135,15 +151,28 @@ public class McpClient {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("jsonrpc", "2.0");
             body.put("method", method);
-            HttpRequest request = HttpRequest.newBuilder()
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .timeout(Duration.ofSeconds(5))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
-                    .build();
-            httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
+            authenticate(builder);
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IllegalStateException("MCP 通知失败 HTTP " + response.statusCode());
+            }
         } catch (IOException | InterruptedException e) {
-            // 通知失败不阻断主流程
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new IllegalStateException("MCP 初始化通知失败", e);
+        }
+    }
+
+    private void authenticate(HttpRequest.Builder builder) {
+        // 该凭证由用户针对 MCP 端点显式配置，绝不复用网关或入站的密钥。
+        if (apiKey != null && !apiKey.isBlank()) {
+            builder.header("Authorization", "Bearer " + apiKey);
         }
     }
 }

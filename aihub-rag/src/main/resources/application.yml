@@ -27,11 +27,11 @@ aihub:
       model: qwen-plus
     # 非对话能力：embedding / rerank 直连 DashScope 原生接口
     dashscope:
-      base-url: https://dashscope.aliyuncs.com
+      base-url: ${DASHSCOPE_BASE_URL:https://dashscope.aliyuncs.com}
       api-key: ${DASHSCOPE_API_KEY:}
       embedding-model: text-embedding-v3
       embedding-dimensions: 1024
-      rerank-base-url: https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+      rerank-base-url: ${DASHSCOPE_RERANK_URL:https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank}
       rerank-model: gte-rerank-v2
       rerank-enabled: true
     rag:
@@ -40,11 +40,18 @@ aihub:
       vector-top-k: 20
       keyword-top-k: 20
       rrf-k: 60
-      rerank-top-n: 5
+      # 保留前十名供 MRR@10 评测，回答引用条数仍由 final-top-n 控制。
+      rerank-top-n: 10
       final-top-n: 4
       embedding-batch-size: 10
+    cache:
+      enabled: ${AIHUB_CACHE_ENABLED:true}
+      similarity-threshold: 0.92
+      ttl-seconds: 3600
+      max-entries: 1000
     # W7 Agent：MCP 自托管服务器（本应用内暴露 kb_search 工具）+ FC 循环轮次上限
     agent:
       mcp-server-url: ${AIHUB_MCP_SERVER_URL:http://localhost:18081/mcp}
+      mcp-api-key: ${AIHUB_MCP_API_KEY:}
       mcp-enabled: true
       max-rounds: 5

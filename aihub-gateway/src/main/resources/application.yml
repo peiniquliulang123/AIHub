@@ -27,7 +27,7 @@ aihub:
     # 供应商注册表：API Key 一律从环境变量读取，不落盘、不进 Git
     providers:
       dashscope:
-        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+        base-url: ${DASHSCOPE_COMPATIBLE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
         api-key: ${DASHSCOPE_API_KEY:}
       deepseek:
         base-url: https://api.deepseek.com/v1

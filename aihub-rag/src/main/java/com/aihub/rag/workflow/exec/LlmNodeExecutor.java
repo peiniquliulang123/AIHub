@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * llm 节点：prompt_template 变量解析后经网关调用大模型（阻塞），输出回答文本。
- * 节点级超时/重试依赖网关的熔断与退避——编排层不重复造轮子。
+ * 网关管理上游请求退避；工作流声明的节点尝试次数与整体超时由引擎执行。
  */
 @Component
 public class LlmNodeExecutor implements NodeExecutor {

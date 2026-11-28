@@ -6,11 +6,13 @@ import com.aihub.rag.workflow.NodeExecutor;
 import com.aihub.rag.workflow.WorkflowDsl;
 
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Profile;
 
 /**
  * fail 节点：恒抛异常（fail_once=true 时仅首次失败、恢复重跑放行——用于断点恢复测试）。
  */
 @Component
+@Profile("test")
 public class FailNodeExecutor implements NodeExecutor {
 
     @Override

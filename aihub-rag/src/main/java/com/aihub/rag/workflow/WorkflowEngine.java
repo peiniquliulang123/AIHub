@@ -2,47 +2,44 @@ package com.aihub.rag.workflow;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.stream.Collectors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
 import org.springframework.stereotype.Component;
 
 /**
- * 工作流引擎：动态前沿（frontier）调度。
- *
- * <pre>
- *   ready(n) = n 未执行 && 其全部入边来源 ∈ {SUCCEEDED, SKIPPED} && 至少一个来源 SUCCEEDED（无入边的 start 除外）
- *   每轮把前沿节点并行执行；condition 节点按配置选择目标分支，未选中分支标记 SKIPPED 并传播；
- *   全部节点 ∈ {SUCCEEDED, SKIPPED} -> run SUCCEEDED；任一节点 FAILED -> run FAILED（保留现场）
- * </pre>
- *
- * <p><b>断点恢复</b>：run/node 状态全量保留（这正是 nodeRuns 表存在的原因）；
- * resume 时仅保留 SUCCEEDED 的输出，其余重置 PENDING 重新调度——副作用节点（HTTP 工具）
- * 需业务侧幂等键，本版本节点类型均为只读/纯计算，重跑安全。
+ * 前沿调度的唯一控制入口：节点工作线程只计算输出，由协调线程提交输出、状态和事件。
+ * 协调与执行分池，避免多个 run 同时占满线程后等待同池任务的饥饿死锁。
+ * 当前运行记录仅在内存中，恢复只适用于本进程；节点必须只读或业务幂等。
  */
 @Component
 public class WorkflowEngine {
 
     private static final Logger log = LoggerFactory.getLogger(WorkflowEngine.class);
-
-    private final ExecutorService executor = Executors.newFixedThreadPool(4, r -> {
-        Thread t = new Thread(r, "workflow-worker");
+    private final ExecutorService coordinators = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "workflow-coordinator");
         t.setDaemon(true);
         return t;
     });
-
+    private final ExecutorService workers = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "workflow-node");
+        t.setDaemon(true);
+        return t;
+    });
     private final Map<String, NodeExecutor> executorsByType = new ConcurrentHashMap<>();
     private final Map<String, WorkflowRun> runs = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
@@ -52,43 +49,50 @@ public class WorkflowEngine {
         this.objectMapper = objectMapper;
     }
 
-    // ---------------------------------------------------------------- 对外接口
-
-    public WorkflowRun start(WorkflowDsl dsl, Map<String, Object> inputs) {
-        String runId = UUID.randomUUID().toString();
-        WorkflowRun run = new WorkflowRun(runId, dsl, inputs);
-        runs.put(runId, run);
-        // start 节点输出约定：inputs.query 优先，否则完整入参 JSON
+    public WorkflowRun start(WorkflowDsl requested, Map<String, Object> inputs) {
+        Set<String> types = new java.util.HashSet<>(executorsByType.keySet());
+        types.add("condition");
+        WorkflowDsl dsl = DslParser.parse(objectMapper.valueToTree(requested), types);
+        WorkflowRun run = new WorkflowRun(UUID.randomUUID().toString(), dsl, inputs);
         Object query = inputs.get("query");
-        run.context().put("__input_query", query == null ? "" : query.toString());
+        if (query != null) {
+            run.context().put("__input_query", query.toString());
+        }
         try {
             run.context().put("__inputs_json", objectMapper.writeValueAsString(inputs));
-        } catch (Exception ignore) {
-            run.context().put("__inputs_json", "{}");
+        } catch (Exception e) {
+            throw new IllegalArgumentException("inputs 无法编码为 JSON", e);
         }
-        executor.submit(() -> execute(run));
+        runs.put(run.id(), run);
+        run.event("run_started", null, WorkflowRun.RUNNING);
+        coordinators.submit(() -> execute(run));
         return run;
     }
 
-    /** 断点恢复：保留 SUCCEEDED 输出，其余重置 PENDING 重新调度 */
+    /** 恢复保留成功输出；分支按已成功条件节点的输出重新计算，不会误跑未选分支。 */
     public WorkflowRun resume(String runId) {
-        WorkflowRun run = runs.get(runId);
-        if (run == null) {
-            throw new IllegalArgumentException("运行不存在: " + runId);
-        }
-        if (WorkflowRun.RUNNING.equals(run.status())) {
-            throw new IllegalStateException("运行仍在进行中");
-        }
-        run.nodeRuns().values().forEach(nr -> {
-            if (!NodeRunStatus.SUCCEEDED.equals(nr.status())) {
-                nr.status(NodeRunStatus.PENDING);
-                nr.error(null);
+        WorkflowRun run = get(runId);
+        synchronized (run) {
+            if (WorkflowRun.RUNNING.equals(run.status())) {
+                throw new IllegalStateException("运行仍在进行中");
             }
-        });
-        run.status(WorkflowRun.RUNNING);
-        run.error(null);
-        run.finishedAt(null);
-        executor.submit(() -> execute(run));
+            if (WorkflowRun.SUCCEEDED.equals(run.status())) {
+                return run;
+            }
+            run.nodeRuns().values().forEach(nr -> {
+                if (nr.status() != NodeRunStatus.SUCCEEDED) {
+                    nr.status(NodeRunStatus.PENDING);
+                    nr.output(null);
+                    nr.error(null);
+                    run.context().remove(nr.nodeId());
+                }
+            });
+            run.error(null);
+            run.finishedAt(null);
+            run.status(WorkflowRun.RUNNING);
+            run.event("run_resumed", null, WorkflowRun.RUNNING);
+            coordinators.submit(() -> execute(run));
+        }
         return run;
     }
 
@@ -100,198 +104,164 @@ public class WorkflowEngine {
         return run;
     }
 
-    // ---------------------------------------------------------------- 调度核心
-
     private void execute(WorkflowRun run) {
         try {
-            WorkflowDsl dsl = run.dsl();
-            Map<String, WorkflowDsl.NodeDef> byId = dsl.nodes().stream()
-                    .collect(Collectors.toMap(WorkflowDsl.NodeDef::id, n -> n));
-            Map<String, List<String>> incoming = new ConcurrentHashMap<>();
-            Map<String, List<String>> outgoing = new ConcurrentHashMap<>();
-            for (WorkflowDsl.EdgeDef e : dsl.edges()) {
-                incoming.computeIfAbsent(e.to(), k -> new ArrayList<>()).add(e.from());
-                outgoing.computeIfAbsent(e.from(), k -> new ArrayList<>()).add(e.to());
+            Map<String, List<String>> incoming = new HashMap<>();
+            Map<String, WorkflowDsl.NodeDef> byId = new HashMap<>();
+            run.dsl().nodes().forEach(n -> byId.put(n.id(), n));
+            for (WorkflowDsl.EdgeDef edge : run.dsl().edges()) {
+                incoming.computeIfAbsent(edge.to(), k -> new ArrayList<>()).add(edge.from());
             }
-
             while (true) {
-                propagateSkips(run, incoming, outgoing);
-
-                // 计算就绪前沿
+                propagateSkips(run, incoming, byId);
                 List<WorkflowDsl.NodeDef> frontier = new ArrayList<>();
-                for (WorkflowDsl.NodeDef node : dsl.nodes()) {
-                    NodeRun nr = run.nodeRun(node.id(), node.type());
-                    if (!NodeRunStatus.PENDING.equals(nr.status())) {
+                for (WorkflowDsl.NodeDef node : run.dsl().nodes()) {
+                    if (run.nodeRun(node.id(), node.type()).status() != NodeRunStatus.PENDING) {
                         continue;
                     }
                     List<String> sources = incoming.getOrDefault(node.id(), List.of());
-                    if (sources.isEmpty()) {
-                        frontier.add(node); // start
-                        continue;
-                    }
-                    boolean allResolved = sources.stream().allMatch(s -> {
-                        NodeRunStatus st = run.nodeRuns().get(s) == null
-                                ? NodeRunStatus.PENDING : run.nodeRuns().get(s).status();
-                        return st == NodeRunStatus.SUCCEEDED || st == NodeRunStatus.SKIPPED;
+                    boolean resolved = sources.stream().allMatch(s -> {
+                        NodeRunStatus status = edgeStatus(run, byId.get(s), node.id());
+                        return status == NodeRunStatus.SUCCEEDED || status == NodeRunStatus.SKIPPED;
                     });
-                    boolean anySucceeded = sources.stream().anyMatch(s ->
-                            run.nodeRuns().get(s) != null
-                                    && NodeRunStatus.SUCCEEDED.equals(run.nodeRuns().get(s).status()));
-                    if (allResolved && anySucceeded) {
+                    boolean active = sources.isEmpty() || sources.stream().anyMatch(s ->
+                            edgeStatus(run, byId.get(s), node.id()) == NodeRunStatus.SUCCEEDED);
+                    if (resolved && active) {
                         frontier.add(node);
                     }
                 }
-
                 if (frontier.isEmpty()) {
                     break;
                 }
-
-                // 并行执行前沿
-                List<Callable<Void>> tasks = frontier.stream()
-                        .<Callable<Void>>map(node -> () -> {
-                            runNode(run, node);
-                            return null;
-                        }).toList();
-                try {
-                    executor.invokeAll(tasks);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("引擎被中断", e);
+                List<Attempt> attempts = frontier.stream().map(node -> submit(run, node)).toList();
+                for (Attempt attempt : attempts) {
+                    complete(run, attempt);
                 }
-
-                if (run.nodeRuns().values().stream().anyMatch(nr -> NodeRunStatus.FAILED.equals(nr.status()))) {
-                    NodeRun failed = run.nodeRuns().values().stream()
-                            .filter(nr -> NodeRunStatus.FAILED.equals(nr.status())).findFirst().orElseThrow();
-                    run.status(WorkflowRun.FAILED);
-                    run.error("节点 " + failed.nodeId() + " 失败（第 " + failed.attempt() + " 次执行）: "
-                            + failed.error());
-                    run.finishedAt(Instant.now());
-                    log.warn("[workflow] 运行失败: runId={} node={}", run.id(), failed.nodeId());
+                NodeRun failed = run.nodeRuns().values().stream()
+                        .filter(n -> n.status() == NodeRunStatus.FAILED).findFirst().orElse(null);
+                if (failed != null) {
+                    finish(run, WorkflowRun.FAILED, "节点 " + failed.nodeId() + " 失败（第 "
+                            + failed.attempt() + " 次执行）: " + failed.error());
                     return;
                 }
             }
-
-            boolean allDone = run.dsl().nodes().stream().allMatch(n -> {
-                NodeRunStatus st = run.nodeRun(n.id(), n.type()).status();
-                return st == NodeRunStatus.SUCCEEDED || st == NodeRunStatus.SKIPPED;
-            });
-            if (allDone) {
-                run.status(WorkflowRun.SUCCEEDED);
-            } else {
-                run.status(WorkflowRun.FAILED);
-                run.error("存在无法推进的节点（检查分支目标的可达性）");
-            }
-            run.finishedAt(Instant.now());
-            log.info("[workflow] 运行结束: runId={} status={}", run.id(), run.status());
+            boolean allDone = run.nodeRuns().values().stream().allMatch(n ->
+                    n.status() == NodeRunStatus.SUCCEEDED || n.status() == NodeRunStatus.SKIPPED);
+            finish(run, allDone ? WorkflowRun.SUCCEEDED : WorkflowRun.FAILED,
+                    allDone ? null : "存在无法推进的节点");
         } catch (Exception e) {
             log.error("[workflow] 引擎异常: runId={}", run.id(), e);
-            run.status(WorkflowRun.FAILED);
-            run.error("引擎异常: " + e.getMessage());
-            run.finishedAt(Instant.now());
+            finish(run, WorkflowRun.FAILED, "引擎异常: " + e.getMessage());
         }
     }
 
-    private void runNode(WorkflowRun run, WorkflowDsl.NodeDef node) {
+    private record Computation(String output, long completedAt) { }
+
+    private record Attempt(WorkflowDsl.NodeDef node, Future<Computation> future, long deadline) {
+    }
+
+    private Attempt submit(WorkflowRun run, WorkflowDsl.NodeDef node) {
         NodeRun nr = run.nodeRun(node.id(), node.type());
         nr.incAttempt();
+        nr.error(null);
         nr.status(NodeRunStatus.RUNNING);
-        try {
-            if ("condition".equals(node.type())) {
-                // condition 节点：不在执行器注册表里，由引擎特殊处理（选择分支 + 跳过其余）
-                String chosen = evalCondition(node, run.context());
-                nr.output(chosen);
-                nr.status(NodeRunStatus.SUCCEEDED);
-                run.context().put(node.id(), chosen);
-                // 未选中的分支目标标记 SKIPPED（传播由主循环完成）
-                for (String target : branchTargets(node)) {
-                    if (!target.equals(chosen)) {
-                        markSkipped(run, target);
-                    }
+        run.event("node_started", nr, nr.status().name());
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(node.timeoutMs());
+        Future<Computation> future = workers.submit(() -> {
+            String output = "condition".equals(node.type()) ? evalCondition(node, run.context())
+                    : executorsByType.get(node.type()).execute(node, run.context());
+            return new Computation(output, System.nanoTime());
+        });
+        return new Attempt(node, future, deadline);
+    }
+
+    private void complete(WorkflowRun run, Attempt first) throws InterruptedException {
+        Attempt attempt = first;
+        NodeRun nr = run.nodeRun(first.node().id(), first.node().type());
+        for (int current = 1; current <= first.node().maxAttempts(); current++) {
+            try {
+                Computation result = attempt.future().get(Math.max(1, attempt.deadline() - System.nanoTime()), TimeUnit.NANOSECONDS);
+                // 其他前沿节点可能先被等待；已完成不等于在自身截止时间内完成。
+                if (result.completedAt() > attempt.deadline()) {
+                    throw new TimeoutException();
                 }
+                String output = result.output() == null ? "" : result.output();
+                nr.output(output);
+                run.context().put(nr.nodeId(), output);
+                nr.status(NodeRunStatus.SUCCEEDED);
+                run.event("node_finished", nr, nr.status().name());
                 return;
+            } catch (TimeoutException e) {
+                attempt.future().cancel(true);
+                nr.error("节点超时（含执行队列等待）: " + first.node().timeoutMs() + "ms");
+            } catch (ExecutionException e) {
+                nr.error(e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
+            } catch (InterruptedException e) {
+                attempt.future().cancel(true);
+                Thread.currentThread().interrupt();
+                throw e;
             }
-            NodeExecutor executor = executorsByType.get(node.type());
-            if (executor == null) {
-                throw new IllegalStateException("节点类型未注册执行器: " + node.type());
-            }
-            String output = executor.execute(node, run.context());
-            nr.output(output);
-            nr.status(NodeRunStatus.SUCCEEDED);
-            run.context().put(node.id(), output);
-        } catch (Exception e) {
-            nr.error(e.getMessage());
             nr.status(NodeRunStatus.FAILED);
+            run.event("node_finished", nr, nr.status().name());
+            if (current < first.node().maxAttempts()) {
+                attempt = submit(run, first.node());
+            }
         }
     }
 
-    /** 条件判断：left 解析变量后按 op 与 right 比较 */
+    /** 条件选择约束在边上，而不是强行跳过目标节点，因此汇聚节点仍可由另一条活跃入边触发。 */
+    private NodeRunStatus edgeStatus(WorkflowRun run, WorkflowDsl.NodeDef source, String target) {
+        NodeRun nr = run.nodeRun(source.id(), source.type());
+        if ("condition".equals(source.type()) && nr.status() == NodeRunStatus.SUCCEEDED
+                && !target.equals(nr.output())) {
+            return NodeRunStatus.SKIPPED;
+        }
+        return nr.status();
+    }
+
+    private void propagateSkips(WorkflowRun run, Map<String, List<String>> incoming,
+                                Map<String, WorkflowDsl.NodeDef> byId) {
+        boolean changed;
+        do {
+            changed = false;
+            for (WorkflowDsl.NodeDef node : run.dsl().nodes()) {
+                NodeRun nr = run.nodeRun(node.id(), node.type());
+                List<String> sources = incoming.getOrDefault(node.id(), List.of());
+                if (nr.status() == NodeRunStatus.PENDING && !sources.isEmpty()
+                        && sources.stream().allMatch(s -> edgeStatus(run, byId.get(s), node.id()) == NodeRunStatus.SKIPPED)) {
+                    nr.status(NodeRunStatus.SKIPPED);
+                    run.event("node_finished", nr, nr.status().name());
+                    changed = true;
+                }
+            }
+        } while (changed);
+    }
+
     private String evalCondition(WorkflowDsl.NodeDef node, Map<String, Object> context) {
         String left = VariableResolver.resolve(String.valueOf(node.config().getOrDefault("left", "")), context);
-        String op = String.valueOf(node.config().getOrDefault("op", "contains"));
         String right = VariableResolver.resolve(String.valueOf(node.config().getOrDefault("right", "")), context);
+        String op = String.valueOf(node.config().getOrDefault("op", "contains"));
         boolean matched = switch (op) {
             case "contains" -> left.contains(right);
             case "equals" -> left.strip().equals(right.strip());
             case "not_contains" -> !left.contains(right);
             default -> throw new IllegalArgumentException("不支持的条件运算符: " + op);
         };
-        String target = matched
-                ? String.valueOf(node.config().getOrDefault("trueTarget", ""))
-                : String.valueOf(node.config().getOrDefault("falseTarget", ""));
-        if (target.isBlank() || "null".equals(target)) {
-            throw new IllegalArgumentException("condition 节点缺少分支目标（op=" + op + " matched=" + matched + "）");
-        }
-        return target;
+        return String.valueOf(node.config().get(matched ? "trueTarget" : "falseTarget"));
     }
 
-    private List<String> branchTargets(WorkflowDsl.NodeDef node) {
-        List<String> targets = new ArrayList<>();
-        for (String key : List.of("trueTarget", "falseTarget")) {
-            String t = String.valueOf(node.config().getOrDefault(key, ""));
-            if (!t.isBlank() && !"null".equals(t)) {
-                targets.add(t);
-            }
-        }
-        return targets;
+    private void finish(WorkflowRun run, String status, String error) {
+        run.error(error);
+        run.finishedAt(Instant.now());
+        run.event("run_finished", null, status);
+        // status 最后发布，查询者看到终态时输出、错误和终态事件已全部可见。
+        run.status(status);
+        log.info("[workflow] 运行结束: runId={} status={}", run.id(), status);
     }
 
-    /** 跳过标记传播：所有入边来源均为 SKIPPED 的节点 -> SKIPPED（迭代至稳定） */
-    private void propagateSkips(WorkflowRun run,
-                                Map<String, List<String>> incoming,
-                                Map<String, List<String>> outgoing) {
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            for (WorkflowDsl.NodeDef node : run.dsl().nodes()) {
-                NodeRun nr = run.nodeRun(node.id(), node.type());
-                if (!NodeRunStatus.PENDING.equals(nr.status())) {
-                    continue;
-                }
-                List<String> sources = incoming.getOrDefault(node.id(), List.of());
-                if (sources.isEmpty()) {
-                    continue;
-                }
-                boolean allSkipped = sources.stream().allMatch(s ->
-                        run.nodeRuns().get(s) != null
-                                && NodeRunStatus.SKIPPED.equals(run.nodeRuns().get(s).status()));
-                if (allSkipped) {
-                    nr.status(NodeRunStatus.SKIPPED);
-                    changed = true;
-                }
-            }
-        }
-    }
-
-    private void markSkipped(WorkflowRun run, String nodeId) {
-        NodeRun nr = run.nodeRun(nodeId, nodeTypeOf(run, nodeId));
-        if (NodeRunStatus.PENDING.equals(nr.status())) {
-            nr.status(NodeRunStatus.SKIPPED);
-        }
-    }
-
-    private String nodeTypeOf(WorkflowRun run, String nodeId) {
-        return run.dsl().nodes().stream()
-                .filter(n -> n.id().equals(nodeId)).findFirst()
-                .map(WorkflowDsl.NodeDef::type).orElse("unknown");
+    @PreDestroy
+    public void close() {
+        coordinators.shutdownNow();
+        workers.shutdownNow();
     }
 }

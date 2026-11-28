@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.aihub.rag.kb.Chunk;
 import com.aihub.rag.kb.Document;
@@ -29,6 +30,7 @@ public class InMemoryRagStore {
     private final Map<String, List<String>> kbDocIds = new ConcurrentHashMap<>();
     private final Map<String, Chunk> chunks = new ConcurrentHashMap<>();
     private final Map<String, List<String>> docChunkIds = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> revisions = new ConcurrentHashMap<>();
 
     // ---------------------------------------------------------------- KB
 
@@ -42,12 +44,26 @@ public class InMemoryRagStore {
         return Optional.ofNullable(kbs.get(kbId));
     }
 
+    public List<KnowledgeBase> knowledgeBases() {
+        return kbs.values().stream().sorted(java.util.Comparator.comparing(KnowledgeBase::createdAt)).toList();
+    }
+
+    /** 资料版本只由入库状态和切片写入者推进，缓存不能自行判断资料是否过期。 */
+    public long revision(String kbId) {
+        return revisions.computeIfAbsent(kbId, key -> new AtomicLong()).get();
+    }
+
+    private void changed(String kbId) {
+        revisions.computeIfAbsent(kbId, key -> new AtomicLong()).incrementAndGet();
+    }
+
     // ---------------------------------------------------------------- Document
 
     public Document createDoc(String kbId, String name) {
         Document doc = new Document(UUID.randomUUID().toString(), kbId, name,
                 DocumentStatus.UPLOADED, null, 0, Instant.now(), Instant.now());
         docs.put(doc.id(), doc);
+        changed(kbId);
         List<String> ids = kbDocIds.computeIfAbsent(kbId, k -> new ArrayList<>());
         synchronized (ids) {
             if (!ids.contains(doc.id())) {
@@ -69,6 +85,7 @@ public class InMemoryRagStore {
         docs.computeIfPresent(docId, (k, old) -> new Document(old.id(), old.kbId(), old.name(),
                 status, error, status == DocumentStatus.READY ? old.chunkCount() : old.chunkCount(),
                 old.createdAt(), Instant.now()));
+        doc(docId).ifPresent(doc -> changed(doc.kbId()));
     }
 
     public void setChunkCount(String docId, int count) {
@@ -108,6 +125,7 @@ public class InMemoryRagStore {
             ids.add(c.id());
         }
         docChunkIds.put(docId, ids);
+        changed(newChunks.get(0).kbId());
     }
 
     public Optional<Chunk> chunk(String chunkId) {

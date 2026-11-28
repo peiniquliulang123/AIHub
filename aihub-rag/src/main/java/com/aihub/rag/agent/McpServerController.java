@@ -2,13 +2,13 @@ package com.aihub.rag.agent;
 
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import com.aihub.rag.chat.RagChatService;
 import com.aihub.rag.store.InMemoryRagStore;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.NullNode;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,14 +56,24 @@ public class McpServerController {
     public ResponseEntity<String> handle(@RequestBody(required = false) String body) {
         JsonNode req;
         try {
-            req = body == null || body.isBlank()
-                    ? objectMapper.createObjectNode() : objectMapper.readTree(body);
+            req = body == null ? null : objectMapper.readTree(body);
         } catch (Exception e) {
             return error(null, -32700, "Parse error");
         }
+        if (req == null || !req.isObject() || !"2.0".equals(req.path("jsonrpc").asText())
+                || !req.path("method").isTextual() || req.path("method").asText().isBlank()) {
+            return error(null, -32600, "Invalid Request");
+        }
         String method = req.path("method").asText("");
         JsonNode id = req.path("id");
-        boolean isNotification = id.isMissingNode() || id.isNull();
+        if (!id.isMissingNode() && !id.isNull() && !id.isTextual() && !id.isNumber()) {
+            return error(null, -32600, "Invalid Request id");
+        }
+        boolean isNotification = id.isMissingNode();
+        // 通知不产生 JSON-RPC 响应；本服务只需接收初始化通知，不执行无返回值的检索。
+        if (isNotification) {
+            return ResponseEntity.status(HttpStatus.ACCEPTED).build();
+        }
 
         try {
             return switch (method) {
@@ -76,9 +86,7 @@ public class McpServerController {
                 case "ping" -> ok(id, Map.of());
                 case "tools/list" -> ok(id, Map.of("tools", List.of(kbSearchTool())));
                 case "tools/call" -> toolsCall(id, req.path("params"));
-                default -> isNotification
-                        ? ResponseEntity.status(HttpStatus.ACCEPTED).build()
-                        : error(id, -32601, "Method not found: " + method);
+                default -> error(id, -32601, "Method not found: " + method);
             };
         } catch (IllegalArgumentException e) {
             return error(id, -32602, "Invalid params: " + e.getMessage());
@@ -114,6 +122,9 @@ public class McpServerController {
         if (query.isBlank() || kbId.isBlank()) {
             throw new IllegalArgumentException("query 与 kbId 不能为空");
         }
+        if (topN < 1 || topN > 20) {
+            throw new IllegalArgumentException("topN 必须在 1..20 之间");
+        }
         store.kb(kbId).orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + kbId));
         String snippets = ragChatService.searchSnippets(kbId, query, topN);
         return ok(id, Map.of(
@@ -123,10 +134,9 @@ public class McpServerController {
 
     private ResponseEntity<String> ok(JsonNode id, Object result) {
         try {
-            Map<String, Object> resp = Map.of(
-                    "jsonrpc", "2.0",
-                    "id", id.isMissingNode() ? UUID.randomUUID().toString() : id,
-                    "result", result);
+            var resp = objectMapper.createObjectNode().put("jsonrpc", "2.0");
+            resp.set("id", id == null || id.isMissingNode() ? NullNode.instance : id);
+            resp.set("result", objectMapper.valueToTree(result));
             return ResponseEntity.ok(objectMapper.writeValueAsString(resp));
         } catch (Exception e) {
             return error(id, -32603, "serialize failed");
@@ -135,10 +145,10 @@ public class McpServerController {
 
     private ResponseEntity<String> error(JsonNode id, int code, String message) {
         try {
-            Map<String, Object> resp = Map.of(
-                    "jsonrpc", "2.0",
-                    "id", id.isMissingNode() || id.isNull() ? UUID.randomUUID().toString() : id,
-                    "error", Map.of("code", code, "message", message));
+            // 解析失败没有可关联的 id，必须返回 JSON null，而不是编造 id 或抛 NPE。
+            var resp = objectMapper.createObjectNode().put("jsonrpc", "2.0");
+            resp.set("id", id == null || id.isMissingNode() ? NullNode.instance : id);
+            resp.set("error", objectMapper.valueToTree(Map.of("code", code, "message", message)));
             return ResponseEntity.ok(objectMapper.writeValueAsString(resp));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("{}");

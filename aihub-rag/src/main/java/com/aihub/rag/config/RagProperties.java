@@ -78,7 +78,7 @@ public record RagProperties(
 
     public Rag effectiveRag() {
         if (rag == null) {
-            return new Rag(600, 60, 20, 20, 60, 5, 4, 10);
+            return new Rag(600, 60, 20, 20, 60, 10, 4, 10);
         }
         return new Rag(
                 rag.chunkSizeChars() == null ? 600 : rag.chunkSizeChars(),
@@ -86,7 +86,7 @@ public record RagProperties(
                 rag.vectorTopK() == null ? 20 : rag.vectorTopK(),
                 rag.keywordTopK() == null ? 20 : rag.keywordTopK(),
                 rag.rrfK() == null ? 60 : rag.rrfK(),
-                rag.rerankTopN() == null ? 5 : rag.rerankTopN(),
+                rag.rerankTopN() == null ? 10 : rag.rerankTopN(),
                 rag.finalTopN() == null ? 4 : rag.finalTopN(),
                 rag.embeddingBatchSize() == null ? 10 : rag.embeddingBatchSize());
     }

@@ -85,6 +85,7 @@ public class GatewayChatClient {
                     }
                     onData.accept(payload);
                 }
+                throw new IllegalStateException("网关流式响应未收到 [DONE]，答案不完整");
             }
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {

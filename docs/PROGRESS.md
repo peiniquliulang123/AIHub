@@ -1,7 +1,7 @@
 # AIHub 开发进度与交接文档
 
-> 更新时间：2026-11-27
-> 当前状态：**W1-W4 已端到端验证通过；W5/W6/W7 代码已完成并通过单元测试，端到端验收待执行**
+> 更新时间：2026-11-28
+> 当前状态：**W5/W6/W7 离线 HTTP、实际双服务脚本与管理台浏览器验收通过；W8 语义缓存和轻量管理台已实现；真实模型质量、持久化部署与发布压测待完成**
 > 本文档面向接手开发的工程师/AI Agent，务必先读完再动代码。
 
 ---
@@ -40,16 +40,23 @@ AIHub/
 │       │                                       # RrfMerger(RRF k=60) / ScoredId
 │       ├── rerank/RerankClient                 # gte-rerank-v2，失败自动降级 RRF
 │       ├── chat/                               # GatewayChatClient / RagChatService(可插拔检索模式)
+│       ├── cache/                              # SemanticCache / 内存 TTL+LRU / 命中统计
 │       ├── eval/                               # EvalService(数据集生成+消融) / EvalMetrics / EvalStore
 │       ├── agent/                              # AgentService(FC循环) / McpServerController / McpClient
 │       │                                       # ConversationStore(窗口记忆)
 │       ├── workflow/                           # WorkflowDsl / DslParser(校验判环) / WorkflowEngine(前沿调度)
-│       │   └── exec/                           # Start/Template/Llm/Retrieval/Fail 节点执行器
+│       │   └── exec/                           # Start/Template/Llm/Retrieval；Fail 仅 test profile
 │       └── api/                                # KbController / RagChatController / EvalController
-│                                               # AgentController / WorkflowController
+│                                               # AgentController / WorkflowController / CacheController
+│   └── src/main/resources/static/              # 同源管理台，无前端构建或 CDN 依赖
+├── Dockerfile / compose.yaml / .env.example    # 两服务镜像、本机端口与健康检查
 ├── scripts/
 │   ├── smoke-test.ps1                          # 网关验收（鉴权/流式/非流式）
-│   └── smoke-test-rag.ps1                      # RAG 全链路验收（入库/检索/引用/流式）
+│   ├── smoke-test-rag.ps1                      # RAG 全链路验收（入库/检索/引用/流式）
+│   ├── smoke-test-eval.ps1                     # W5 真实评测（全样例/生成 QA/四模式/原始报告落盘）
+│   ├── smoke-test-workflow.ps1                 # W6 已启动服务：DSL/分支/汇聚/SSE/恢复幂等
+│   ├── smoke-test-agent.ps1                    # W7 已启动服务：MCP/内置工具/记忆/SSE
+│   └── smoke-test-cache.ps1                    # W8 归一化命中与答案/引用一致
 ├── docs/
 │   ├── design/总体设计.md                       # 架构、表结构、DSL、里程碑
 │   ├── sample/                                 # 3 份中文运维样例文档（评测语料）
@@ -65,12 +72,14 @@ AIHub/
 | W2 网关治理（限流/熔断/重试/计量） | ✅ | ✅ 3 项令牌桶 | ✅ 计量数据真实落盘 |
 | W3 文档入库（Tika/切片/向量化/状态机） | ✅ | ✅ 3 项切片器 | ✅ 4 切片入库 READY |
 | W4 混合检索+引用溯源+对话 | ✅ | ✅ 5 项（RRF/向量库） | ✅ 8/8 PASS（`smoke-test-rag.ps1`） |
-| W5 评测体系（数据集/指标/消融） | ✅ | ⚠️ 指标函数无独立测试 | ❌ **待端到端验收** |
-| W6 工作流引擎（DSL/调度/恢复） | ✅ | ✅ 5 项（并行/条件/判环/恢复） | ❌ **待端到端验收** |
-| W7 Agent（FC 循环/MCP/记忆） | ✅ | ❌ 无单测 | ❌ **待端到端验收** |
-| W8 语义缓存 | ❌ 未开始 | — | — |
+| W5 评测体系（数据集/指标/消融） | ✅ | ✅ 指标/异步报告/检索窗口回归 | ✅ 离线 HTTP 集成（本地模型桩）；❌ **真实模型质量待验收** |
+| W6 工作流引擎（DSL/调度/恢复/重试/超时/SSE） | ✅ | ✅ 12 引擎 + 3 HTTP 集成 | ✅ 实际 jar 脚本/浏览器，本地模型桩；真实模型待配置 Key |
+| W7 Agent（FC 循环/MCP/记忆） | ✅ | ✅ 10 机制 + 2 HTTP 集成 | ✅ 实际 jar 脚本/浏览器，本地模型桩；真实模型待配置 Key |
+| W8 语义缓存 | ✅ | ✅ 缓存/问答集成/中断流共 9 项 | ✅ 脚本与浏览器；真实阈值校准待测 |
+| 轻量管理台 | ✅ 同源静态单页 | ✅ JS 语法/DOM 一致性检查 | ✅ Chrome 实际操作六个页面，1440/390px，无 JS 异常 |
+| 双服务 Compose | ✅ 镜像构建/启动/健康检查 | ✅ compose config | ✅ 两容器 healthy，页面/鉴权/建库/工作流分支+SSE/MCP发现/缓存统计通过 |
 
-测试总数：**17 项全绿**（`mvn test`）。构建：`mvn package -DskipTests` ✅。
+测试总数：**65 项全绿**（网关 4 + RAG 61），`mvn verify` 打包成功。离线协议桩只验证流程与契约，不支持真实模型质量结论。
 
 ## 四、给接手者的第一批任务（按优先级）
 
@@ -82,29 +91,29 @@ AIHub/
    - 若失败率过高：检查 LLM 返回格式；`stripNoise` 需要清理编号/引号
 4. `POST /v1/kb/{kbId}/eval/run` `{"modes":["FULL","NO_RERANK","VECTOR_ONLY","BM25_ONLY"],"judge":true}`
 5. 轮询 `GET .../eval/runs/{runId}` 直到 FINISHED，**把 report 四个模式的 recall@5 / mrr10 / answerAccuracy 回填 README 评测表**
-6. 验收标准：FULL 的 recall@5 ≥ 其他单路模式；rerank 开启比 NO_RERANK 有提升（若不明显，说明评测集太小/太简单，需扩充样例文档到 8-10 篇）
-7. 产出 `scripts/smoke-test-eval.ps1`（参考现有两个脚本风格）
+6. 流程验收：四模式用例计数一致、指标在 [0,1]、原始 QA 与报告可回查。质量验收：报告实际模式差异并人工抽检；只有 FULL 的 `rerankAppliedCount == caseCount` 才能将其解释为完整精排实验。小样本不保证 FULL 必然领先，不能为达到预期而修改数字。
+7. 已产出 `scripts/smoke-test-eval.ps1`，兼容 PS 5.1 / PowerShell 7，自动启动/停止服务、上传全部样例、轮询、校验并保存原始报告；使用环境变量 `DASHSCOPE_API_KEY`，可加 `-NoJudge` 降低评测调用量。
 
-### P1：W6 工作流端到端验收
-- `POST /v1/workflow/validate` → `POST /v1/workflow/run` → `GET /v1/workflow/runs/{runId}`
-- 必测 DSL：`start → knowledge_retrieval → llm → condition → (分支)`，验证节点输出、分支跳过、断点恢复
-- 注意：`llm` 节点和 `knowledge_retrieval` 节点会真实调用 LLM/embedding，耗时数秒
-- 产出 `scripts/smoke-test-workflow.ps1`
+### P1：W6 工作流真实模型复验（离线验收已完成）
+- `scripts/smoke-test-workflow.ps1` 已对实际 gateway/RAG jar + 本地模型桩通过，覆盖检索→LLM→条件→分支汇聚、SSE 重放、成功恢复幂等。
+- 失败重试、节点超时、失败后恢复和并发饥饿死锁由机制/HTTP 集成测试覆盖。
+- 配置真实 Key 后重跑脚本；当前运行与事件仅在内存，**跨重启恢复尚未实现**。
 
-### P2：W7 Agent 端到端验收
-- 关键验证点：模型是否会正确调用 `kb_search`（MCP 工具）和内置工具；trace 是否逐步记录；多轮对话 conversationId 是否持续
-- 若模型不主动调用工具：把 system prompt 的引导写得更强，或临时设 `tool_choice:"required"` 调试
-- 产出 `scripts/smoke-test-agent.ps1`
+### P2：W7 Agent 真实模型复验（离线验收已完成）
+- `scripts/smoke-test-agent.ps1` 已通过：实际 MCP HTTP 调用、内置统计、会话标记跨轮保留、SSE tool_call/tool_result/answer/[DONE]。
+- MCP 客户端凭证单独配置 `AIHUB_MCP_API_KEY`。本机 MCP 启用 RAG 鉴权时两者应一致；外部端点不自动使用本机入站 key。
+- 真实模型是否遵循工具指令、错误后的自纠错质量仍需有效 Key；静态巡检结果已标明示例，不能当实时状态。
 
-### P3：W8 语义缓存（未开始）
-- 位置建议：`RagChatService` 检索前 / 对话后回填；`GatewayChatClient` 层亦可
-- 实现要点：query 归一化 → embedding → 与缓存条目余弦相似度 ≥ 阈值（0.92 起步，需可配置）→ 命中直接返回
-- 必须有命中率统计（日志 + 简单指标），否则无法证明价值
-- 存储抽象为 `SemanticCache` 接口，内存实现先行
+### P3：W8 真实语料校准（缓存实现已完成）
+- `SemanticCache` + 内存 TTL/LRU 已接入流式/非流式；知识库/资料 revision/模型隔离，告警码与数值不同不复用。
+- 默认阈值 0.92、TTL 3600s、容量 1000；统计 API `/v1/cache/stats`，清理 `DELETE /v1/cache`，DEBUG 日志记录命中/未命中。
+- 评测调用复用已评分检索结果并绕过答案缓存；不完整 SSE 不回填。已验证文档变更失效及热问答不再调用模型。
+- 配置真实 Key 后验证语义阈值、错误命中与延迟收益，再报告缓存质量数字。
 
-### P4：其他
-- Vue3 管理台（可用 CDN 单文件起步，不必工程化）
-- Docker Compose（MySQL/Milvus/ES/ClickHouse/Redis/Kafka 升级路径）
+### P4：发布与持久化部署升级
+- 管理台与双服务 Compose 已新增；Vue Flow 拖拽画布仍为扩展方向。
+- MySQL/Milvus/ES/ClickHouse/Redis/Kafka 升级，替换内存业务数据/索引/会话/运行记录；当前重启会丢失这些内容。
+- 代表性压测、真实质量报告、v0.1.0 发布打包尚未完成。
 - JDK 21 虚拟线程替换 SSE 泵线程池（`OpenAiProxyService.ssePump`）
 
 ## 五、已验证的 API 清单
@@ -119,6 +128,7 @@ AIHub/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/v1/kb` | 建库 `{"name":"..."}` |
+| GET | `/v1/kb` | 知识库列表（管理台使用） |
 | GET | `/v1/kb/{kbId}` | 库详情 + 文档列表 |
 | POST | `/v1/kb/{kbId}/documents/text` | 文本入库 `{"title","content"}`（异步，返回 UPLOADED） |
 | POST | `/v1/kb/{kbId}/documents` | 文件入库（multipart `file`） |
@@ -132,8 +142,12 @@ AIHub/
 | POST | `/v1/workflow/validate` | `{"dsl":{...}}` |
 | POST | `/v1/workflow/run` | `{"dsl":{...},"inputs":{...}}` |
 | GET | `/v1/workflow/runs/{runId}` | 运行状态 + 节点明细 |
+| GET | `/v1/workflow/runs/{runId}/events` | SSE 事件；支持 after / Last-Event-ID 重放 |
 | POST | `/v1/workflow/runs/{runId}/resume` | 断点恢复 |
 | POST | `/mcp` | MCP JSON-RPC 端点（initialize/tools/list/tools/call） |
+| GET | `/v1/cache/stats` | 缓存精确/语义命中、未命中、淘汰、容量、命中率 |
+| DELETE | `/v1/cache` | 清除答案条目，保留累计统计 |
+| GET | `/` | 同源管理台（Bearer 仅页面内存） |
 
 ## 六、构建 / 运行 / 测试
 
@@ -191,12 +205,10 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 
 | 问题 | 影响 | 建议 |
 |---|---|---|
-| 评测指标函数无独立单测 | 指标算错会影响评测结论 | 补 `EvalMetricsTest`（手工构造 ranked/golden） |
-| Agent/W5 无端到端脚本 | 功能可用性与真实模型质量尚缺验收依据 | P0/P2 任务 |
+| W5/W6/W7 真实模型尚未执行 | 无法声称真实模型质量或工具遵循率 | 离线脚本已通过，待有效 Key 复验 |
 | `McpServerController` 无会话状态 | 严格 MCP 客户端可能要求 session id | 生产接入多客户端时升级 streamable HTTP |
 | 存储全内存 | 重启丢数据 | 部署阶段 MySQL/Milvus/ES 实现 |
-| `FailNodeExecutor` 为测试专用节点类型 | 生产 DSL 暴露了测试节点 | 后续按 profile 隔离（如 `@Profile("test")` 或从 allowedTypes 剔除） |
-| `EvalService` 中 `acc[2]`（judge 累计）仅 FULL 模式累加，其他模式 accuracy=null | 报告可能让读者困惑 | 前端/README 明确标注「仅 FULL 评估答案正确率」 |
+| 答案正确率只评估 FULL | 非 FULL 不支持生成质量对比 | README 已明确：非 FULL 或 judge=false 为 null |
 | `WorkflowRun`/`EvalRunRecord` 无持久化 | 重启丢运行记录 | 与存储升级一并处理 |
 | Gateway `ssePump` 用平台线程池 | 高并发长连接成本高 | JDK 21 虚拟线程（W8+） |
 | README 评测表仍是占位 | 缺少可复现的检索质量基线 | W5 验收后回填 |
@@ -210,21 +222,55 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 5. 提交信息格式：`feat(module): ...` / `fix(module): ...` / `test: ...` / `docs: ...` / `build: ...`
 6. 所有新增外部依赖必须确认国内 Maven 镜像可拉取
 
-## 十、当前 git 状态
+## 十、交接记录（2026-11-28）
+
+### 当前轮：W6/W7/W8、管理台与部署
+
+- 本轮交付包括首轮 W5 修复与 W6/W7/W8、管理台及部署入口；当前入口是 RAG jar 同源静态管理台，尚未创建发布版本。
+- W6 修复运行序列化、并发调度死锁和条件恢复/汇聚语义；工作线程只计算输出，由协调线程提交状态/事件；增加有界 retry/timeout 和 SSE 重放；fail 节点只在 test profile 注册。
+- W7 修复 kb_search 绕过 MCP、强制收尾未保存答案和窗口切断工具消息配对；会话绑定知识库；MCP 使用独立凭证并受 RAG 入站鉴权保护，Agent SSE 补 tool_result。
+- W8 由 SemanticCache 单独拥有答案复用与统计；资料写入者推进 revision，问答按 kbId/revision/model 查缓存；评测通过已评分检索结果生成答案，始终绕过缓存。
+- 管理台无新前端依赖，支持建库、上传、引用问答、Agent、DSL 编辑与运行、四模式评测导出、缓存维护；密钥仅在当前页面内存。新 GET /v1/kb 支持列出知识库。
+- `mvn verify`：65 项通过（网关 4 + RAG 61）；实际 gateway/RAG jar 对本地模型桩运行 workflow/agent/cache 三个脚本全部通过。浏览器 Chrome 实际操作全部六个视图、流式与非流式、报告导出、390px 适配、刷新清除 key，未观察到 JS 异常。
+- Docker 构建先遇到基础镜像元数据超时，再遇到不必要 apt 安装依赖的 Ubuntu 源 502；已确认基础镜像自带 curl 并移除安装。容器内 Maven Central TLS 握手失败后，构建改用已验证可访问的阿里云镜像；不复制主机凭证或全局 Maven settings。
+- 最终 `docker compose build` 成功，`docker compose up -d --wait` 两容器 healthy；容器实际验证管理台及 JS、无凭证 API/MCP 返回 401、鉴权建库、基础工作流条件分支/SSE、MCP 工具发现及缓存统计。该容器验收未配置真实百炼 Key，未测试容器中的真实模型调用。
+- 当前本机管理台入口 `http://localhost:18081/`，连接 Key 是 `.env`/环境的 AIHUB_API_KEY，默认本地示例值 `sk-aihub-local-dev`；业务数据为内存，停止/重启后的边界同 README。
+- 模型均为协议桩，**没有生成真实质量或性能数字**。当前数据仍为内存；不能跨服务重启恢复。真实 Key 评测、人工校准、持久化升级和发布压测仍待完成。
+
+### 首轮：W5（历史增量）
+
+- 从远端 `main` 的 `1f407fd` 克隆，按 P0 推进 W5，未推进 W8、部署或管理台。
+- 修复：judge=false 误报 0% 正确率、空 QA 集标记 READY、生成/运行结束时覆盖 startedAt、模式重复计数与非法模式后台失败、裁判非 JSON 文本误判为正确。
+- 修复检索评测窗口：RRF 候选保留默认 top20，精排至少返回前 10 条供 MRR@10 统计，回答引用仍由 finalTopN 限制；BM25_ONLY 不访问 embedding/vector，裁判生成复用已评分的 FULL 检索结果。
+- 报告新增 `rerankAppliedCount`，区分完整精排与回退 RRF；生成集 targetSize 为可用 READY 切片数 × 每片问题数，startedAt 保留提交时间。
+- 新增 EvalMetricsTest、EvalServiceTest、RagRetrievalTest、EvalHttpIntegrationTest，后者通过随机本地端口走实际上传/入库/Lucene/向量检索/评测 API，仅模型 HTTP 端点使用协议桩。
+- 验证环境：macOS arm64 / JDK 17 / Maven 3.9.9 / PowerShell 7.4.6；不依赖真实模型 API Key 的离线验证。
+- 验证：34 项测试通过，两个可执行 jar 构建成功；PowerShell 7.4.6 脚本语法解析通过。PS 5.1 的语法与 BOM 编码已兼顾，但未在 Windows 主机运行。
+- 脚本已启动实际 gateway/RAG jar 对接本地模型协议桩：三份样例共 12 切片，生成 10 条有效用例；分别验证启用裁判/精排成功、关闭裁判/精排 403 降级两条路径，检查报告落盘和服务进程清理，缺少 Key 时非零退出。协议桩报告仅用于验收，不录入 README 真实评测表。
+- 首轮真实百炼评测及 README 数字未完成；P1/P2 的后续进展见本节「当前轮」。
+
+## 十一、原交接时 git 状态（历史记录）
 
 - 分支：`main`，已推送至 `https://github.com/peiniquliulang123/AIHub`
 - 提交历史：9 个提交（W1 骨架 → 冒烟脚本 → [DONE] 修复 → W2 网关治理 → W3-W4 RAG → 实现状态文档 → 根 pom 修复）
 - 本次待提交：W5 评测 / W6 工作流 / W7 Agent / 变量解析修复 / 三个样例文档 / 本进度文档
 
-## 十一、验收命令速查（供接手者复制）
+## 十二、验收命令速查（供接手者复制）
 
 ```powershell
 # 预先将 JAVA_HOME 配置为 JDK 17+ 的实际安装目录
 $env:Path = "$env:JAVA_HOME\bin;" + $env:Path
 mvn -B -ntp package -DskipTests     # 必须成功
-mvn -B -ntp test                    # 必须 17 tests 全绿
+mvn -B -ntp verify                  # 单元与 HTTP 集成测试 + 打包
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test.ps1 -ApiKey $env:DASHSCOPE_API_KEY
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-rag.ps1 -ApiKey $env:DASHSCOPE_API_KEY
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-eval.ps1
+# 以下针对已启动服务，设置 AIHUB_RAG_API_KEY / AIHUB_MCP_API_KEY 后执行
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-workflow.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-agent.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-cache.ps1 -KbId '<已入库知识库ID>'
 ```
+
+推荐 demo 启动：复制 `.env.example` 为 `.env` 并配置 Key，运行 `docker compose up --build -d`，访问 `http://localhost:18081/`。完整部署边界见 README。
 
 任何一步失败，先看 `docs/design/总体设计.md` 与本文第七节设计决策，再改代码。

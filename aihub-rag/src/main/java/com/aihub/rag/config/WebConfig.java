@@ -20,6 +20,6 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(apiKeyInterceptor).addPathPatterns("/v1/**");
+        registry.addInterceptor(apiKeyInterceptor).addPathPatterns("/v1/**", "/mcp");
     }
 }

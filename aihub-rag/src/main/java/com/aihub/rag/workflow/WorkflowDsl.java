@@ -2,6 +2,7 @@ package com.aihub.rag.workflow;
 
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
  * 工作流 DSL 模型（对应 docs/design/总体设计.md 第 5 节）。
@@ -20,8 +21,27 @@ import java.util.Map;
  */
 public record WorkflowDsl(String version, List<NodeDef> nodes, List<EdgeDef> edges) {
 
-    public record NodeDef(String id, String type, Map<String, Object> config) {
+    public record NodeDef(String id, String type, Map<String, Object> config, RetryDef retry) {
+        public NodeDef {
+            config = config == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(config));
+        }
+
+        public NodeDef(String id, String type, Map<String, Object> config) {
+            this(id, type, config, null);
+        }
+
+        public int maxAttempts() {
+            return retry == null || retry.maxAttempts() == null ? 1 : retry.maxAttempts();
+        }
+
+        public long timeoutMs() {
+            return retry == null || retry.timeoutMs() == null ? 120_000 : retry.timeoutMs();
+        }
     }
+
+    /** 超时包含节点队列等待；仅当前只读/幂等节点支持重试，不承诺外部副作用恰好一次。 */
+    public record RetryDef(@JsonProperty("max_attempts") Integer maxAttempts,
+                           @JsonProperty("timeout_ms") Long timeoutMs) { }
 
     public record EdgeDef(String from, String to) {
     }

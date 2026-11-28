@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.aihub.rag.cache.SemanticCache;
+
 import com.aihub.rag.config.RagProperties;
 import com.aihub.rag.embed.EmbeddingClient;
 import com.aihub.rag.kb.Chunk;
@@ -45,11 +47,12 @@ public class RagChatService {
     private final RerankClient rerankClient;
     private final GatewayChatClient gatewayChatClient;
     private final ObjectMapper objectMapper;
+    private final SemanticCache cache;
 
     public RagChatService(RagProperties properties, InMemoryRagStore store,
                           EmbeddingClient embeddingClient, VectorStore vectorStore,
                           KeywordSearcher keywordSearcher, RerankClient rerankClient,
-                          GatewayChatClient gatewayChatClient, ObjectMapper objectMapper) {
+                          GatewayChatClient gatewayChatClient, ObjectMapper objectMapper, SemanticCache cache) {
         this.properties = properties;
         this.store = store;
         this.embeddingClient = embeddingClient;
@@ -58,6 +61,7 @@ public class RagChatService {
         this.rerankClient = rerankClient;
         this.gatewayChatClient = gatewayChatClient;
         this.objectMapper = objectMapper;
+        this.cache = cache;
     }
 
     // ---------------------------------------------------------------- 检索模式
@@ -77,11 +81,20 @@ public class RagChatService {
     }
 
     /** 检索输出：sources 用于提示词与溯源；rankedChunkIds 为完整有序命中列表（评测打分用） */
-    public record RetrievalOutput(List<Source> sources, List<String> rankedChunkIds) {
+    public record RetrievalOutput(List<Source> sources, List<String> rankedChunkIds, boolean rerankApplied) {
     }
 
     public RagAnswer answer(String kbId, String question) {
-        RetrievalOutput retrieval = retrieve(kbId, question, RetrievalMode.FULL);
+        Prepared prepared = prepare(kbId, question);
+        if (prepared.cached() != null) { return prepared.cached(); }
+        RetrievalOutput retrieval = retrieve(kbId, question, RetrievalMode.FULL, prepared.vector());
+        RagAnswer answer = answer(question, retrieval);
+        remember(prepared, question, answer);
+        return answer;
+    }
+
+    /** 评测复用同一次检索结果，避免答案与已评分的排序来自两次不同调用。 */
+    public RagAnswer answer(String question, RetrievalOutput retrieval) {
         JsonNode root = gatewayChatClient.blocking(chatBody(question, retrieval.sources(), false));
         String content = root.path("choices").path(0).path("message").path("content").asText("");
         return new RagAnswer(content, retrieval.sources());
@@ -89,7 +102,17 @@ public class RagChatService {
 
     /** 流式回答：先推 sources 事件，再转发正文流（在调用方线程执行，会阻塞） */
     public void streamAnswer(String kbId, String question, SseEmitter emitter) throws java.io.IOException {
-        RetrievalOutput retrieval = retrieve(kbId, question, RetrievalMode.FULL);
+        Prepared prepared = prepare(kbId, question);
+        if (prepared.cached() != null) {
+            emitter.send(SseEmitter.event().name("sources").data(toJson(prepared.cached().sources())));
+            emitter.send(SseEmitter.event().data(toJson(Map.of("object", "chat.completion.chunk",
+                    "model", properties.effectiveGateway().model(), "choices", List.of(Map.of("index", 0,
+                    "delta", Map.of("content", prepared.cached().answer())))))));
+            emitter.send(SseEmitter.event().data("[DONE]"));
+            emitter.complete();
+            return;
+        }
+        RetrievalOutput retrieval = retrieve(kbId, question, RetrievalMode.FULL, prepared.vector());
         emitter.send(SseEmitter.event().name("sources").data(toJson(retrieval.sources())));
 
         StringBuilder collected = new StringBuilder();
@@ -105,9 +128,27 @@ public class RagChatService {
                         throw new IllegalStateException(e);
                     }
                 });
-        // W8 语义缓存挂点：流式完成后可回填缓存（此处保留采集能力）
+        // 只有上游完整结束才回填，异常流不会污染下一次问答。
+        remember(prepared, question, new RagAnswer(collected.toString(), retrieval.sources()));
         emitter.send(SseEmitter.event().data("[DONE]"));
         emitter.complete();
+    }
+
+    private record Prepared(SemanticCache.Scope scope, float[] vector, RagAnswer cached) { }
+
+    private Prepared prepare(String kbId, String question) {
+        if (!cache.enabled()) { return new Prepared(null, null, null); }
+        var scope = new SemanticCache.Scope(kbId, store.revision(kbId), properties.effectiveGateway().model());
+        var exact = cache.findExact(scope, question);
+        if (exact.isPresent()) { return new Prepared(scope, null, exact.get()); }
+        float[] vector = embeddingClient.embed(List.of(question))[0];
+        return new Prepared(scope, vector, cache.findSimilar(scope, question, vector).orElse(null));
+    }
+
+    private void remember(Prepared prepared, String question, RagAnswer answer) {
+        if (prepared.scope() != null && prepared.scope().revision() == store.revision(prepared.scope().kbId())) {
+            cache.put(prepared.scope(), question, prepared.vector(), answer);
+        }
     }
 
     // ---------------------------------------------------------------- 检索编排（消融可插拔）
@@ -121,14 +162,17 @@ public class RagChatService {
         var rag = properties.effectiveRag();
 
         // 1) 双路召回：向量（语义）+ BM25（精确词）
-        float[] queryVec = precomputedVec != null ? precomputedVec
-                : embeddingClient.embed(List.of(question))[0];
-        List<ScoredId> vectorHits = vectorStore.search(kbId, queryVec, rag.vectorTopK());
+        List<ScoredId> vectorHits = List.of();
+        if (mode != RetrievalMode.BM25_ONLY) {
+            float[] queryVec = precomputedVec != null ? precomputedVec
+                    : embeddingClient.embed(List.of(question))[0];
+            vectorHits = vectorStore.search(kbId, queryVec, rag.vectorTopK());
+        }
         List<ScoredId> keywordHits = mode == RetrievalMode.VECTOR_ONLY
                 ? List.of() : keywordSearcher.search(kbId, question, rag.keywordTopK());
-        if (mode == RetrievalMode.BM25_ONLY) {
-            vectorHits = List.of();
-        }
+
+        // 引用条数与评测窗口分离；过早截到 5 条会让 MRR@10 丢失第 6..10 名。
+        int rankingSize = Math.max(10, Math.max(rag.rerankTopN(), rag.finalTopN()));
 
         // 2) 融合：VECTOR_ONLY/BM25_ONLY 直接用单路名次；否则 RRF
         List<ScoredId> mergedRanking;
@@ -137,7 +181,7 @@ public class RagChatService {
             mergedRanking = mode == RetrievalMode.VECTOR_ONLY ? vectorHits : keywordHits;
         } else {
             List<RrfMerger.Merged> merged = RrfMerger.merge(vectorHits, keywordHits,
-                    rag.rrfK(), Math.max(rag.rerankTopN(), rag.finalTopN()));
+                    rag.rrfK(), Math.max(rankingSize, Math.max(rag.vectorTopK(), rag.keywordTopK())));
             merged.forEach(m -> mergedMap.put(m.chunkId(), m));
             mergedRanking = merged.stream().map(RrfMerger.Merged::chunkId)
                     .map(id -> new ScoredId(id, mergedMap.get(id).rrfScore(), 0))
@@ -153,16 +197,16 @@ public class RagChatService {
 
         // 3) 精排（仅 FULL；失败/未开通自动降级为融合排序）
         List<ScoredId> finalRanking = mergedRanking;
-        Double rerankApplied = null;
+        boolean rerankApplied = false;
         if (mode == RetrievalMode.FULL) {
             List<RerankClient.DocPair> candidates = new ArrayList<>();
             for (ScoredId s : mergedRanking) {
                 store.chunk(s.id()).ifPresent(c -> candidates.add(new RerankClient.DocPair(s.id(), c.text())));
             }
-            var reranked = rerankClient.rerank(question, candidates, rag.rerankTopN());
+            var reranked = rerankClient.rerank(question, candidates, rankingSize);
             if (reranked.isPresent() && !reranked.get().isEmpty()) {
                 finalRanking = reranked.get();
-                rerankApplied = 1.0;
+                rerankApplied = true;
             }
         }
 
@@ -171,11 +215,11 @@ public class RagChatService {
         List<String> rankedChunkIds = finalRanking.stream().map(ScoredId::id)
                 .limit(Math.max(rag.finalTopN(), 10)) // 评测打分窗口（MRR@10）
                 .toList();
-        return new RetrievalOutput(sources, rankedChunkIds);
+        return new RetrievalOutput(sources, rankedChunkIds, rerankApplied);
     }
 
     private List<Source> buildSources(List<ScoredId> finalRanking, Map<String, RrfMerger.Merged> mergedMap,
-                                      Double rerankApplied) {
+                                      boolean rerankApplied) {
         var rag = properties.effectiveRag();
         List<Source> sources = new ArrayList<>();
         int n = 1;
@@ -189,7 +233,7 @@ public class RagChatService {
             }
             Document doc = store.doc(chunk.docId()).orElse(null);
             RrfMerger.Merged m = mergedMap.get(hit.id());
-            double score = rerankApplied != null ? hit.score()
+            double score = rerankApplied ? hit.score()
                     : (m != null ? m.rrfScore() : hit.score());
             sources.add(new Source(
                     n++,
@@ -198,7 +242,7 @@ public class RagChatService {
                     chunk.titlePath(),
                     snippet(chunk.text()),
                     score,
-                    rerankApplied != null ? hit.score() : null,
+                    rerankApplied ? hit.score() : null,
                     m == null ? null : m.vectorRank(),
                     m == null ? null : m.keywordRank()));
         }
@@ -264,7 +308,7 @@ public class RagChatService {
         return t.length() <= SNIPPET_CHARS ? t : t.substring(0, SNIPPET_CHARS) + "…";
     }
 
-    private String toJson(List<Source> sources) {
+    private String toJson(Object sources) {
         try {
             return objectMapper.writeValueAsString(sources);
         } catch (Exception e) {

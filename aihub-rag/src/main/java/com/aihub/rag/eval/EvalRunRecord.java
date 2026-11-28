@@ -16,6 +16,6 @@ public record EvalRunRecord(String id, String kbId, String status, String error,
 
     /** 单模式指标 */
     public record ModeReport(String mode, double recallAt5, double mrr10,
-                             Double answerAccuracy, int caseCount) {
+                             Double answerAccuracy, int caseCount, int rerankAppliedCount) {
     }
 }

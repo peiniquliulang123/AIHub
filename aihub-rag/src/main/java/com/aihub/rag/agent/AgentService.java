@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import com.aihub.rag.chat.GatewayChatClient;
-import com.aihub.rag.chat.RagChatService;
 import com.aihub.rag.config.RagProperties;
 import com.aihub.rag.store.InMemoryRagStore;
 
@@ -38,19 +37,17 @@ public class AgentService {
 
     private final RagProperties properties;
     private final GatewayChatClient gatewayChatClient;
-    private final RagChatService ragChatService;
     private final McpClient mcpClient;
     private final InMemoryRagStore store;
     private final ConversationStore conversationStore;
     private final ObjectMapper objectMapper;
 
     public AgentService(RagProperties properties, GatewayChatClient gatewayChatClient,
-                        RagChatService ragChatService, McpClient mcpClient,
+                        McpClient mcpClient,
                         InMemoryRagStore store, ConversationStore conversationStore,
                         ObjectMapper objectMapper) {
         this.properties = properties;
         this.gatewayChatClient = gatewayChatClient;
-        this.ragChatService = ragChatService;
         this.mcpClient = mcpClient;
         this.store = store;
         this.conversationStore = conversationStore;
@@ -65,6 +62,7 @@ public class AgentService {
 
     public AgentResult chat(String kbId, String question, String conversationIdIn,
                             Consumer<TraceStep> listener) {
+        store.kb(kbId).orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + kbId));
         String conversationId = conversationIdIn == null || conversationIdIn.isBlank()
                 ? conversationStore.newConversationId() : conversationIdIn;
         List<Map<String, Object>> messages = conversationStore.load(conversationId, kbId, question);
@@ -97,6 +95,11 @@ public class AgentService {
                     try {
                         Map<String, Object> args = objectMapper.readValue(
                                 argsJson == null || argsJson.isBlank() ? "{}" : argsJson, Map.class);
+                        boolean advertised = tools.stream().anyMatch(t ->
+                                toolName.equals(((Map<?, ?>) t.get("function")).get("name")));
+                        if (!advertised) {
+                            throw new IllegalArgumentException("工具未注册: " + toolName);
+                        }
                         result = executeTool(toolName, args, kbId);
                     } catch (Exception e) {
                         // 工具失败：错误信息作为工具结果回传，由模型自纠错
@@ -120,7 +123,7 @@ public class AgentService {
 
             String answer = message.path("content").asText("");
             messages.add(Map.of("role", "assistant", "content", answer));
-            conversationStore.save(conversationId, messages);
+            conversationStore.save(conversationId, kbId, messages);
             return new AgentResult(conversationId, answer, trace);
         }
 
@@ -133,7 +136,10 @@ public class AgentService {
         body.put("messages", messages);
         String answer = gatewayChatClient.blocking(body)
                 .path("choices").path(0).path("message").path("content").asText("");
-        conversationStore.save(conversationId, messages);
+        // 收尾指令只针对本轮；将实际答案纳入记忆，下一轮才能正确承接指代。
+        messages.remove(messages.size() - 1);
+        messages.add(Map.of("role", "assistant", "content", answer));
+        conversationStore.save(conversationId, kbId, messages);
         return new AgentResult(conversationId, answer, trace);
     }
 
@@ -141,7 +147,7 @@ public class AgentService {
 
     private List<Map<String, Object>> toolSchemas() {
         List<Map<String, Object>> tools = new ArrayList<>();
-        tools.add(fn("get_today_inspection", "查询今日例行巡检的执行情况与结果", Map.of(
+        tools.add(fn("get_today_inspection", "查看巡检演示数据（静态样例，不是今日实时巡检结果）", Map.of(
                 "type", "object", "properties", Map.of(), "required", List.of())));
         tools.add(fn("count_kb_documents", "统计知识库内的文档数量与各自入库状态", Map.of(
                 "type", "object",
@@ -162,10 +168,11 @@ public class AgentService {
 
     private String executeTool(String name, Map<String, Object> args, String fallbackKbId) {
         return switch (name) {
-            case "get_today_inspection" -> ("今日巡检已完成 2 次（08:00 / 20:00）：水泵压力表读数正常，"
-                    + "电机温升正常，接线盒密封良好，无异常项。");
+            case "get_today_inspection" -> ("【演示数据，非实时巡检记录】样例巡检在 08:00 / 20:00 完成："
+                    + "水泵压力表、电机温升和接线盒密封正常。不能据此判断今日实际设备状态。");
             case "count_kb_documents" -> {
                 String kbId = str(args, "kbId", fallbackKbId);
+                requireCurrentKb(kbId, fallbackKbId);
                 var docs = store.docsOfKb(kbId);
                 StringBuilder sb = new StringBuilder("知识库 " + kbId + " 共 " + docs.size() + " 个文档：");
                 docs.forEach(d -> sb.append('\n').append(d.name()).append(" -> ").append(d.status()));
@@ -173,12 +180,19 @@ public class AgentService {
             }
             case "kb_search" -> {
                 String kbId = str(args, "kbId", fallbackKbId);
-                String query = str(args, "query", "");
-                int topN = args.get("topN") instanceof Number num ? num.intValue() : 3;
-                yield ragChatService.searchSnippets(kbId, query, topN);
+                requireCurrentKb(kbId, fallbackKbId);
+                Map<String, Object> resolved = new LinkedHashMap<>(args);
+                resolved.put("kbId", kbId);
+                yield mcpClient.callTool(name, resolved);
             }
             default -> mcpClient.callTool(name, args); // 其余一律走 MCP 协议
         };
+    }
+
+    private void requireCurrentKb(String requested, String current) {
+        if (!current.equals(requested)) {
+            throw new IllegalArgumentException("工具只能访问当前会话的知识库");
+        }
     }
 
     private String str(Map<String, Object> args, String key, String def) {

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>AIHub · AI 应用工作台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="AIHub 工作台首页"><span class="brand-symbol" aria-hidden="true">A<span></span></span><span>AIHub<small>AI 应用工作台</small></span></a>
+    <div class="nav-label">工作空间</div>
+    <nav aria-label="功能导航">
+      <button class="nav-item active" data-view="knowledge" aria-current="page"><span aria-hidden="true">▤</span>知识库</button>
+      <button class="nav-item" data-view="chat"><span aria-hidden="true">◫</span>知识问答</button>
+      <button class="nav-item" data-view="agent"><span aria-hidden="true">✧</span>Agent 助手</button>
+      <button class="nav-item" data-view="workflow"><span aria-hidden="true">◇</span>工作流</button>
+      <button class="nav-item" data-view="eval"><span aria-hidden="true">▥</span>效果评测</button>
+      <button class="nav-item" data-view="cache"><span aria-hidden="true">↗</span>语义缓存</button>
+    </nav>
+    <div class="sidebar-foot"><span class="status-dot"></span>本地工作空间<small>模型网关 · RAG · Agent</small></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar">
+      <span class="breadcrumb">工作空间 <span>/</span> <strong id="current-view">知识库</strong></span>
+      <span class="service-badge" id="service-badge">尚未连接</span>
+    </header>
+    <main>
+      <section class="connection card" aria-label="连接配置">
+        <div><strong>连接工作空间</strong><p>API Key 仅在当前页面内存中使用，刷新后清除。开发模式可留空。</p></div>
+        <div class="connection-controls">
+          <label class="sr-only" for="api-key">RAG API Key</label><input type="password" id="api-key" placeholder="RAG Bearer Key（按服务配置填写）" autocomplete="off" spellcheck="false">
+          <button class="button secondary" id="connect">连接 / 刷新</button>
+          <button class="button quiet" id="clear-key">清除密钥</button>
+        </div>
+      </section>
+      <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+      <div class="kb-context">
+        <label for="kb-select">当前知识库</label><select id="kb-select"><option value="">请先创建或选择知识库</option></select>
+        <span id="kb-context-hint">同一知识库用于问答、Agent 和评测</span>
+      </div>
+
+      <section id="view-knowledge" class="view" aria-labelledby="knowledge-title">
+        <div class="page-heading"><div><div class="eyebrow">KNOWLEDGE BASE</div><h1 id="knowledge-title">让文档成为可用的知识</h1><p>上传手册与资料，建立可检索、带来源的知识库。</p></div><span class="tag">文档 → 检索 → 回答</span></div>
+        <div class="knowledge-grid">
+          <section class="card"><div class="card-heading"><h2>知识库</h2><span class="count" id="kb-count">0</span></div>
+            <form id="create-kb-form" class="inline-form"><label class="sr-only" for="kb-name">新知识库名称</label><input id="kb-name" placeholder="例如：设备运维手册" maxlength="120" required><button class="button primary" type="submit">新建</button></form>
+            <div class="kb-list" id="kb-list"><div class="empty"><span aria-hidden="true">▤</span><h3>从第一个知识库开始</h3><p>新建知识库后，上传文档即可开始问答。</p></div></div>
+          </section>
+          <section class="card documents-card"><div class="card-heading"><div><h2 id="docs-title">知识库文档</h2><p>文档状态为 READY 后可用于问答与评测。</p></div><button class="button quiet" id="refresh-docs">刷新</button></div>
+            <div class="document-list" id="document-list"><div class="empty"><span aria-hidden="true">↥</span><h3>为知识库添加资料</h3><p>选择左侧知识库，然后上传文件或粘贴文本。</p></div></div>
+            <div class="upload-panel"><div class="segmented" aria-label="添加方式"><button class="selected" type="button" data-upload="file" aria-pressed="true">上传文件</button><button type="button" data-upload="text" aria-pressed="false">粘贴文本</button></div>
+              <form id="upload-file-form"><label class="drop-zone" for="document-file"><span aria-hidden="true">↥</span><strong>选择要上传的文档</strong><span>支持 PDF、Word、Markdown 和 TXT，最大 20MB</span><input type="file" id="document-file" accept=".pdf,.doc,.docx,.md,.txt" required></label><button class="button primary" type="submit">上传并建立索引</button></form>
+              <form id="upload-text-form" hidden><label for="doc-title">文档名称</label><input id="doc-title" placeholder="例如：冷却水泵操作规程.md" required maxlength="180"><label for="doc-content">文档内容</label><textarea id="doc-content" rows="7" placeholder="粘贴 Markdown 或纯文本内容…" required></textarea><button class="button primary" type="submit">添加文本并建立索引</button></form>
+              <p class="task-status" id="ingest-status" aria-live="polite"></p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section id="view-chat" class="view" aria-labelledby="chat-title" hidden>
+        <div class="page-heading"><div><div class="eyebrow">GROUNDED ANSWERS</div><h1 id="chat-title">每个回答，都有出处</h1><p>基于当前知识库问答，查看答案所引用的文档与小节。</p></div></div>
+        <section class="card conversation-card"><div id="chat-messages" class="messages" aria-live="polite"><div class="empty"><span aria-hidden="true">◫</span><h3>向你的资料提问</h3><p>例如：E203 告警代表什么？应该如何处理？</p></div></div>
+          <form id="chat-form" class="composer"><label class="sr-only" for="chat-question">知识库问题</label><textarea id="chat-question" rows="3" placeholder="输入关于知识库的问题…" required></textarea><div class="composer-actions"><label class="check"><input type="checkbox" id="chat-stream" checked>流式显示</label><span>引用来自实际检索结果</span><button class="button primary" type="submit">发送问题 <span aria-hidden="true">↗</span></button></div></form>
+        </section>
+      </section>
+
+      <section id="view-agent" class="view" aria-labelledby="agent-title" hidden>
+        <div class="page-heading"><div><div class="eyebrow">TOOLS & MEMORY</div><h1 id="agent-title">让助手带着工具工作</h1><p>检索知识库、统计文档，查看工具调用过程与多轮记忆。</p></div><button class="button secondary" id="new-conversation">新会话</button></div>
+        <div class="info-line">会话 <code id="conversation-id">尚未开始</code><span>切换知识库会开启新会话；巡检内置工具返回的是示例数据。</span></div>
+        <section class="card conversation-card"><div id="agent-messages" class="messages" aria-live="polite"><div class="empty"><span aria-hidden="true">✧</span><h3>从一项具体任务开始</h3><p>例如：检索 E203 告警处理规程，并统计知识库文档数。</p></div></div>
+          <form id="agent-form" class="composer"><label class="sr-only" for="agent-question">Agent 任务</label><textarea id="agent-question" rows="3" placeholder="描述希望助手完成的任务…" required></textarea><div class="composer-actions"><label class="check"><input type="checkbox" id="agent-stream" checked>显示执行过程</label><button class="button primary" type="submit">运行助手 <span aria-hidden="true">↗</span></button></div></form>
+        </section>
+      </section>
+
+      <section id="view-workflow" class="view" aria-labelledby="workflow-title" hidden>
+        <div class="page-heading"><div><div class="eyebrow">WORKFLOW STUDIO</div><h1 id="workflow-title">把步骤连成一条流程</h1><p>编辑 DSL，校验节点依赖，查看分支执行与恢复结果。</p></div></div>
+        <div class="two-col"><section class="card"><div class="card-heading"><h2>流程定义</h2><div class="button-row"><button class="button quiet" id="workflow-template">基础示例</button><button class="button quiet" id="workflow-rag-template">检索问答示例</button></div></div><label for="workflow-dsl">DSL · JSON</label><textarea id="workflow-dsl" class="code-editor" rows="21" spellcheck="false" aria-describedby="workflow-help"></textarea><p class="hint" id="workflow-help">基础示例无需模型 Key；检索问答示例使用当前知识库和已配置的模型服务。加载示例会替换编辑器内容。</p><label for="workflow-query">输入问题（inputs.query）</label><input id="workflow-query" value="E203 告警怎么处理？"><div class="button-row form-actions"><button class="button secondary" id="validate-workflow">校验 DSL</button><button class="button primary" id="run-workflow">运行流程</button></div><p class="task-status" id="workflow-validation" aria-live="polite"></p></section>
+          <section class="card"><div class="card-heading"><h2>运行轨迹</h2><span class="pill neutral" id="workflow-status">尚未运行</span></div><label for="workflow-run-id">运行 ID</label><div class="inline-form"><input id="workflow-run-id" placeholder="运行后自动填入，或粘贴当前服务中的 ID"><button class="button quiet" id="load-workflow">查询</button></div><div id="workflow-nodes" class="workflow-nodes"><div class="empty"><span aria-hidden="true">◇</span><h3>流程的每一步都可查看</h3><p>运行后在这里查看节点输出、尝试次数与错误。</p></div></div><div class="button-row"><button class="button secondary" id="resume-workflow" disabled>恢复失败运行</button></div><p class="hint">恢复保留已成功节点。当前运行记录保存在服务内存中，服务重启后不可恢复。</p></section>
+        </div>
+      </section>
+
+      <section id="view-eval" class="view" aria-labelledby="eval-title" hidden>
+        <div class="page-heading"><div><div class="eyebrow">MEASURE WHAT MATTERS</div><h1 id="eval-title">用同一组问题，比较检索效果</h1><p>生成带来源的评测集，再运行四模式消融。只展示实际返回的指标。</p></div></div>
+        <div class="eval-grid"><section class="card"><div class="step-label">01 · 准备数据集</div><h2>从文档生成评测问题</h2><p>先等待文档入库 READY。每个有效切片生成问题和标准答案，并保留来源 ID。</p><label for="questions-per-chunk">每切片问题数</label><select id="questions-per-chunk"><option value="1">1 个问题</option><option value="2">2 个问题</option><option value="3">3 个问题</option></select><div class="button-row form-actions"><button class="button primary" id="generate-dataset">生成数据集</button><button class="button quiet" id="load-dataset">查看现有数据集</button></div><p class="task-status" id="dataset-status" aria-live="polite"></p><details id="dataset-details"><summary>查看问题与标准答案</summary><div id="dataset-cases" class="dataset-cases"><p class="hint">尚未加载数据集。</p></div></details></section>
+          <section class="card"><div class="step-label">02 · 运行消融</div><h2>四种模式，一份报告</h2><p>比较完整检索、关闭精排、仅向量与仅关键词。评测过程不复用答案缓存。</p><label class="check"><input type="checkbox" id="judge-enabled" checked>使用 LLM 裁判评估 FULL 答案正确率</label><p class="hint">生成问题、检索和裁判会调用已配置的模型服务，并可能产生费用。</p><button class="button primary form-actions" id="run-eval">运行四模式评测</button><p class="task-status" id="eval-status" aria-live="polite"></p></section></div>
+        <section class="card report-card"><div class="card-heading"><h2>评测报告</h2><button class="button quiet" id="download-report" disabled>导出 JSON</button></div><div class="table-scroll"><table><thead><tr><th>检索模式</th><th>Recall@5</th><th>MRR@10</th><th>答案正确率</th><th>用例数</th><th>精排生效</th></tr></thead><tbody id="eval-report"><tr><td colspan="6" class="table-empty">运行评测后显示实际结果，未测量的指标显示「未测」。</td></tr></tbody></table></div><p class="hint" id="report-note">小样本不保证 FULL 必然领先。请人工抽检 QA，并检查 FULL 是否发生精排降级。</p></section>
+      </section>
+
+      <section id="view-cache" class="view" aria-labelledby="cache-title" hidden>
+        <div class="page-heading"><div><div class="eyebrow">SEMANTIC CACHE</div><h1 id="cache-title">让相似的问题，更快得到回答</h1><p>查看真实命中统计。缓存按知识库与资料版本隔离，文档变更后旧答案失效。</p></div><button class="button secondary" id="refresh-cache">刷新统计</button></div>
+        <div id="cache-metrics" class="metrics-grid"><div class="metric card"><span>缓存状态</span><strong>—</strong><small>连接服务后显示</small></div></div>
+        <section class="card cache-detail"><div><h2>缓存维护</h2><p id="cache-description">命中率由服务端累计统计计算，清除条目不会清零历史计数。</p><p>精确命中可省去向量化；语义命中复用答案与引用。告警码与数值不同的问题不共享答案。</p></div><button class="button danger" id="clear-cache">清除缓存条目</button></section>
+      </section>
+    </main>
+    <footer>AIHub <span>面向知识的 AI 应用工作台</span><span id="footer-origin"></span></footer>
+  </div>
+</body>
+</html>

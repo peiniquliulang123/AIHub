@@ -46,6 +46,11 @@ public class KbController {
     public record DocView(String id, String name, String status, String error, int chunkCount) {
     }
 
+    @GetMapping
+    public List<KnowledgeBase> list() {
+        return store.knowledgeBases();
+    }
+
     @PostMapping
     public KnowledgeBase create(@RequestBody CreateKbReq req) {
         return store.createKb(req.name());

@@ -1,15 +1,20 @@
 package com.aihub.rag.api;
 
-import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.aihub.rag.agent.AgentService;
+import com.aihub.rag.store.InMemoryRagStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
@@ -25,6 +30,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class AgentController {
 
     private final AgentService agentService;
+    private final InMemoryRagStore store;
+    private final ObjectMapper objectMapper;
 
     private final ExecutorService sseExecutor = Executors.newFixedThreadPool(8, r -> {
         Thread t = new Thread(r, "agent-sse");
@@ -32,8 +39,10 @@ public class AgentController {
         return t;
     });
 
-    public AgentController(AgentService agentService) {
+    public AgentController(AgentService agentService, InMemoryRagStore store, ObjectMapper objectMapper) {
         this.agentService = agentService;
+        this.store = store;
+        this.objectMapper = objectMapper;
     }
 
     public record AgentChatReq(String kbId, String question, String conversationId, Boolean stream) {
@@ -47,6 +56,7 @@ public class AgentController {
         if (req.question() == null || req.question().isBlank()) {
             throw new IllegalArgumentException("question 不能为空");
         }
+        store.kb(req.kbId()).orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + req.kbId()));
         if (Boolean.TRUE.equals(req.stream())) {
             SseEmitter emitter = new SseEmitter(0L);
             emitter.onTimeout(emitter::complete);
@@ -58,7 +68,7 @@ public class AgentController {
                             step -> {
                                 try {
                                     emitter.send(SseEmitter.event().name("tool_call").data(toJson(step)));
-                                    // 工具结果预览随 tool_result 事件补发
+                                    emitter.send(SseEmitter.event().name("tool_result").data(toJson(step)));
                                 } catch (Exception e) {
                                     throw new IllegalStateException(e);
                                 }
@@ -77,9 +87,19 @@ public class AgentController {
 
     private String toJson(Object o) {
         try {
-            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(o);
+            return objectMapper.writeValueAsString(o);
         } catch (Exception e) {
-            return "{}";
+            throw new IllegalStateException("Agent 事件序列化失败", e);
         }
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Object> invalidRequest(IllegalArgumentException error) {
+        return ResponseEntity.badRequest().body(Map.of("error", error.getMessage()));
+    }
+
+    @PreDestroy
+    public void close() {
+        sseExecutor.shutdownNow();
     }
 }
