@@ -12,8 +12,10 @@
 - 🤖 **Agent（W7 离线端到端验收通过）**：Function Calling 循环 + 实际 **MCP HTTP** 工具发现/调用 + 完整轮次窗口记忆；工具失败回填、轮次耗尽收尾、会话绑定知识库；SSE 输出工具轨迹与答案。内置巡检工具明确返回静态演示数据
 - 📊 **评测体系（W5 离线 HTTP 集成验收已补齐，真实模型质量待测）**：LLM 从切片生成评测集（记录 golden chunk）、recall@5 / MRR@10 / LLM-as-judge 答案正确率、**四种检索模式消融对比**（FULL/NO_RERANK/VECTOR_ONLY/BM25_ONLY）；报告记录精排实际生效次数，提供一键评测脚本
 - ⚡ **语义缓存（W8 已实现）**：归一化精确命中先于 embedding，相似问答按余弦阈值复用答案与引用；按知识库/资料版本/模型隔离，TTL + LRU 有界存储，提供命中统计；告警码或数值不同不共享答案，评测绕过缓存
+- 🧠 **Agent Runtime（W9 已实现）**：把「一次任务」做成可持久化的运行对象——状态机（QUEUED/PLANNING/ACTING/WAITING_APPROVAL/INTERRUPTED/SUCCEEDED/FAILED/CANCELLED/EXPIRED）、每步落盘检查点、**进程重启后从断点 resume**；显式计划 + 四维预算（模型调用/工具调用/token 估算/墙钟）+ **写工具人工审批**（挂起、批准、拒绝都以工具结果回填）+ 一轮多工具并行执行且消息按调用序回填；全部通过 `POST /v1/runtime/runs` 提交并由事件流观察
 - 🖥️ **轻量管理台**：无额外前端依赖，随 RAG 服务提供知识库/上传/问答/Agent/工作流/评测/缓存页面；桌面及窄屏浏览器验收通过，密钥只留当前页面内存
 - 📋 **[开发进度与交接文档](docs/PROGRESS.md)**：精确到验证程度的完成度、待办优先级、环境与踩坑清单
+- 🗺️ **[开发路线图（W10+）](docs/ROADMAP.md)**：行业难题映射（可靠性/上下文工程/规划/多智能体/轨迹评测/安全/可观测）、里程碑计划、可直接派活的缺陷清单、给 AI 编码助手的执行约定
 
 ## 🏗 架构
 
@@ -24,6 +26,7 @@
                             ▼    │
                       Tika / 切片 / 向量化（进程内异步流水线）
   AI 能力：text-embedding-v3 · gte-rerank-v2（直连） · 对话走网关
+  Agent Runtime：运行状态机 → 检查点（./data/runtime/*.json）→ 计划/预算/审批/恢复
   存储：内嵌（元数据/向量/Lucene 内存索引）· 部署阶段切换 MySQL/Milvus/ES/ClickHouse
 ```
 
@@ -40,6 +43,7 @@
 | 入库流水线 | ✅ 进程内异步状态机 | Kafka 独立 worker |
 | 前端管理台 | ✅ 随 RAG jar 提供的静态单页，已浏览器验收 | Vue Flow 可视化画布为后续扩展 |
 | 语义缓存 | ✅ 有界内存，精确/语义命中、资料版本失效与统计 | 多实例共享缓存可替换 SemanticCache 实现 |
+| Agent Runtime | ✅ 状态机/检查点落盘/崩溃恢复/预算/审批/并行工具，磁盘快照为文件 JSON | 运行记录切 MySQL + 多实例租约，避免同一 run 被重复接管 |
 | 部署 | ✅ 双服务 Dockerfile / Compose，健康检查与本机端口绑定 | 持久化数据库与独立中间件部署 |
 
 详细设计见 [docs/design/总体设计.md](docs/design/总体设计.md)；样例知识库文档见 [docs/sample/运维知识样例.md](docs/sample/运维知识样例.md)。
@@ -91,7 +95,7 @@ Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Bo
 
 ## 工作流、Agent 与缓存验收
 
-`mvn -B -ntp verify` 当前共 **65 项测试**（网关 4 + RAG 61），无需模型 Key。HTTP 集成使用实际入库/索引/调度/MCP 接口，本地模型协议桩提供确定性响应；不据此声称真实模型质量或生产吞吐。
+`mvn -B -ntp verify` 当前共 **92 项测试**（网关 4 + RAG 88），无需模型 Key。HTTP 集成使用实际入库/索引/调度/MCP/运行时接口，本地模型协议桩提供确定性响应；不据此声称真实模型质量或生产吞吐。
 
 以下脚本针对已启动的服务；未传 KbId 时，工作流/Agent 脚本自行上传样例。真实模型会产生 API 调用。PowerShell 7 使用 `pwsh -NoProfile -File`，Windows PS 5.1 使用 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
 
@@ -112,6 +116,51 @@ pwsh -NoProfile -File scripts/smoke-test-cache.ps1 -ApiKey $env:AIHUB_RAG_API_KE
 - 为什么 RRF（k=60）而不是加权分数？两路分数量纲不同（余弦 vs BM25），名次融合免归一化
 - 熔断降级为什么只能发生在首字节之前？SSE 无法中途换上游
 - 计量为什么走异步批量？写路径绝不能拖垮请求路径（写盘失败仅记日志）
+
+## 🧠 Agent Runtime（与 `/v1/agent/chat` 的区别）
+
+`/v1/agent/chat` 是**同步**的工具调用循环：请求返回即结束，崩了就没了，没有预算概念。
+`/v1/runtime/runs` 是**运行**驱动：提交即返回，每推进一步落盘检查点，可审批、可取消、可恢复。
+
+```text
+QUEUED → PLANNING → ACTING ─┬→ SUCCEEDED
+                            ├→ FAILED
+                            ├→ CANCELLED
+                            ├→ EXPIRED            （预算耗尽，去掉 tools 强制收尾）
+                            ├→ WAITING_APPROVAL ──审批──→ ACTING
+                            └→ INTERRUPTED        （重启扫描标记）──resume──→ ACTING
+```
+
+```powershell
+$h = @{ Authorization = "Bearer $env:AIHUB_RAG_API_KEY" }
+# 1. 看当前工具与审批要求
+Invoke-RestMethod http://localhost:18081/v1/runtime/tools -Headers $h
+# 2. 提交任务（立即返回 202 + runId）
+$run = Invoke-RestMethod -Method Post http://localhost:18081/v1/runtime/runs -Headers $h `
+  -ContentType 'application/json; charset=utf-8' `
+  -Body (@{kbId=$kb.id; question='算一下 (12+8)*3/5，并给结果建个工单'}|ConvertTo-Json)
+# 3. 轮询状态；写工具会让运行停在 WAITING_APPROVAL
+Invoke-RestMethod "http://localhost:18081/v1/runtime/runs/$($run.id)" -Headers $h
+# 4. 审批（toolCallId 来自 pendingApprovals）
+Invoke-RestMethod -Method Post "http://localhost:18081/v1/runtime/runs/$($run.id)/approve" -Headers $h `
+  -ContentType 'application/json' -Body (@{toolCallId='call_1'; approved=$true}|ConvertTo-Json)
+# 5. 事件流（支持 after 游标与 Last-Event-ID 重放）
+Invoke-WebRequest "http://localhost:18081/v1/runtime/runs/$($run.id)/events?after=0" -Headers $h
+```
+
+**四维预算**（`aihub.runtime.*`）：模型调用数、工具调用数、token 估算、墙钟 deadline。耗尽不是异常：
+去掉 `tools` 再问一次拿到收尾答案，状态记为 `EXPIRED` —— 与 `FAILED` 区分开（任务没出错，只是被截断）。
+预算是**有界超出**：收尾调用多花 1 次模型调用，一批并行工具可能一次超出批次大小。
+
+**写工具审批**：`sideEffect=true` 或出现在 `approval-tools` 名单里的工具，执行前整批挂起
+（避免「批里一半已产生副作用」）。批准/拒绝都会以工具结果回填，拒绝时模型应改路而不是重试。
+审批全部完成后，整批 tool 消息**按模型给出的调用顺序**一次性回填，保证 `tool_call_id` 配对。
+
+**崩溃恢复**：启动时把非终态运行标记为 `INTERRUPTED` 并留事件，**不自动重跑**（节点可能有副作用），
+由 `POST /runs/{id}/resume` 从最后一个检查点继续。检查点是文件快照（原子替换），不是 WAL：
+最坏情况丢掉最后一个未完成步骤，不提供跨崩溃的事件不丢保证。
+
+设计细节与已知限制见 [docs/design/运行时设计.md](docs/design/运行时设计.md)。
 
 ## 📊 评测报告
 
@@ -146,6 +195,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-eval.ps1
 明确不做：多租户/计费、复杂 RBAC、绘画与语音、Code 解释器、K8s 生产部署。
 理由：把有限时间集中在四个难点上——编排引擎、评测体系、网关治理、检索链路质量。
 
+运行时的范围内明确不做：多 Agent 协作、子任务委派、跨实例运行接管、长期记忆、token 精确计费。
+这些都需要先确定状态归属与失败语义，不是加个字段就能算"已支持"。
+
 ## 🗺 Roadmap
 
 - [x] W1 模型网关骨架：OpenAI 兼容入站 + SSE 流式
@@ -156,6 +208,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-eval.ps1
 - [x] W6 工作流 DSL + DAG 调度（并行/条件/进程内恢复/重试/超时/SSE）+ 离线 HTTP/脚本/页面验收
 - [x] W7 Agent（FC 循环 + MCP HTTP + 窗口记忆）+ 离线 HTTP/脚本/页面验收
 - [x] W8 语义缓存 + 轻量管理台 + 双服务 Compose
+- [x] W9 Agent Runtime：运行状态机 + 检查点/崩溃恢复 + 显式计划 + 四维预算 + 写工具审批 + 并行工具 + 运行 API
+- [ ] W9+ 运行时增强：计划步骤级重试、幂等键（写工具去重）、跨实例运行租约、管理台运行视图
 - [ ] v0.1.0 发布：真实模型评测与人工校准、代表性压测、发布打包
 - [ ] 持久化部署升级：MySQL/Milvus/ES/ClickHouse/Kafka/Redis；可视化画布与 JDK 21 虚拟线程
 

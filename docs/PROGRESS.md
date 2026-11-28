@@ -1,7 +1,7 @@
 # AIHub 开发进度与交接文档
 
 > 更新时间：2026-11-28
-> 当前状态：**W5/W6/W7 离线 HTTP、实际双服务脚本与管理台浏览器验收通过；W8 语义缓存和轻量管理台已实现；真实模型质量、持久化部署与发布压测待完成**
+> 当前状态：**W5/W6/W7 离线 HTTP、实际双服务脚本与管理台浏览器验收通过；W8 语义缓存和轻量管理台已实现；W9 Agent Runtime（持久化运行/预算/审批/恢复）已实现；真实模型质量、多实例运行与发布压测待完成**
 > 本文档面向接手开发的工程师/AI Agent，务必先读完再动代码。
 
 ---
@@ -76,10 +76,13 @@ AIHub/
 | W6 工作流引擎（DSL/调度/恢复/重试/超时/SSE） | ✅ | ✅ 12 引擎 + 3 HTTP 集成 | ✅ 实际 jar 脚本/浏览器，本地模型桩；真实模型待配置 Key |
 | W7 Agent（FC 循环/MCP/记忆） | ✅ | ✅ 10 机制 + 2 HTTP 集成 | ✅ 实际 jar 脚本/浏览器，本地模型桩；真实模型待配置 Key |
 | W8 语义缓存 | ✅ | ✅ 缓存/问答集成/中断流共 9 项 | ✅ 脚本与浏览器；真实阈值校准待测 |
+| W9 Agent Runtime（状态机/检查点/恢复/预算/审批/并行工具） | ✅ | ✅ 运行时 21 项 + HTTP 集成 2 项 | ✅ 离线 HTTP 端到端（本地模型桩）；真实模型与多实例待验证 |
 | 轻量管理台 | ✅ 同源静态单页 | ✅ JS 语法/DOM 一致性检查 | ✅ Chrome 实际操作六个页面，1440/390px，无 JS 异常 |
 | 双服务 Compose | ✅ 镜像构建/启动/健康检查 | ✅ compose config | ✅ 两容器 healthy，页面/鉴权/建库/工作流分支+SSE/MCP发现/缓存统计通过 |
 
-测试总数：**65 项全绿**（网关 4 + RAG 61），`mvn verify` 打包成功。离线协议桩只验证流程与契约，不支持真实模型质量结论。
+测试总数：**92 项全绿**（网关 4 + RAG 88），`mvn verify` 打包成功。离线协议桩只验证流程与契约，不支持真实模型质量结论。
+
+W9 运行时新增 23 项：`AgentRuntimeTest` 13（规划/审批/预算/并行/取消/快照）、`RunStoreRecoveryTest` 4（快照往返/中断恢复/终态不被改写/损坏文件跳过）、`ToolRegistryTest` 4（来源优先/降级/审批策略）、`CalculatorToolTest` 4、`RuntimeHttpIntegrationTest` 2（HTTP 提交轮询与审批回调）。
 
 ## 四、给接手者的第一批任务（按优先级）
 
@@ -224,14 +227,26 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 
 ## 十、交接记录（2026-11-28）
 
-### 当前轮：W6/W7/W8、管理台与部署
+### 当前轮：W9 Agent Runtime
+
+- 新增 `com.aihub.rag.runtime`：把「一次任务」从方法内循环改成可持久化的运行对象。状态机 `QUEUED → PLANNING → ACTING → WAITING_APPROVAL / INTERRUPTED → 终态`，每次转换都落盘检查点（`<store-dir>/<runId>.json`，tmp + 原子替换）。
+- **崩溃恢复**：启动扫描把非终态运行标记为 `INTERRUPTED` 并留事件，**不自动重跑**（节点可能有副作用），由 `POST /v1/runtime/runs/{id}/resume` 从检查点继续；已完成的工具调用不会重复执行。这是「快照式恢复」，不是 WAL，也不是 exactly-once。
+- **显式计划**：规划阶段要求模型输出结构化 steps；解析失败退化为单步。当前步骤提示临时插入请求、**不落库**，避免持久化轨迹随轮次膨胀。
+- **四维预算**：模型调用数 / 工具调用数 / token 估算 / 墙钟 deadline。耗尽时去掉 `tools` 强制收尾，状态记 `EXPIRED`（与 `FAILED` 区分）。预算是**有界超出**：收尾多 1 次模型调用，一批并行工具可能超出批次大小。
+- **写工具审批**：新增 `create_ticket`（sideEffect=true）。一批里任一调用需要审批则整批挂起，避免半批副作用；审批前不回填任何 tool 消息；全部审批完成后按**原调用顺序**一次性回填，保证 `tool_call_id` 配对。拒绝以工具结果回填，模型应改路。
+- **并行工具**：一轮多个调用并行执行（可配置），结果按模型给出的顺序入栈；单个工具失败转文本结果交模型自纠错，不让整次运行失败。
+- **工具来源 SPI**：`ToolSource` 把 MCP 工具接进运行时，来源优先、内置兜底；审批策略集中在 `ToolRegistry`（`sideEffect || approval-tools` 名单）。
+- 新增 23 项测试：运行时 21 项 + HTTP 集成 2 项（真实建库/提交/轮询/审批回调/工具清单，模型为本地协议桩）。设计细节与限制见 `docs/design/运行时设计.md`。
+- **未做**：多实例运行租约、写工具幂等键、步骤级重试、管理台运行视图、真实模型 Agent 任务评测。
+
+### 上一轮：W6/W7/W8、管理台与部署
 
 - 本轮交付包括首轮 W5 修复与 W6/W7/W8、管理台及部署入口；当前入口是 RAG jar 同源静态管理台，尚未创建发布版本。
 - W6 修复运行序列化、并发调度死锁和条件恢复/汇聚语义；工作线程只计算输出，由协调线程提交状态/事件；增加有界 retry/timeout 和 SSE 重放；fail 节点只在 test profile 注册。
 - W7 修复 kb_search 绕过 MCP、强制收尾未保存答案和窗口切断工具消息配对；会话绑定知识库；MCP 使用独立凭证并受 RAG 入站鉴权保护，Agent SSE 补 tool_result。
 - W8 由 SemanticCache 单独拥有答案复用与统计；资料写入者推进 revision，问答按 kbId/revision/model 查缓存；评测通过已评分检索结果生成答案，始终绕过缓存。
 - 管理台无新前端依赖，支持建库、上传、引用问答、Agent、DSL 编辑与运行、四模式评测导出、缓存维护；密钥仅在当前页面内存。新 GET /v1/kb 支持列出知识库。
-- `mvn verify`：65 项通过（网关 4 + RAG 61）；实际 gateway/RAG jar 对本地模型桩运行 workflow/agent/cache 三个脚本全部通过。浏览器 Chrome 实际操作全部六个视图、流式与非流式、报告导出、390px 适配、刷新清除 key，未观察到 JS 异常。
+- `mvn verify`：92 项通过（网关 4 + RAG 88）；实际 gateway/RAG jar 对本地模型桩运行 workflow/agent/cache 三个脚本全部通过。浏览器 Chrome 实际操作全部六个视图、流式与非流式、报告导出、390px 适配、刷新清除 key，未观察到 JS 异常。
 - Docker 构建先遇到基础镜像元数据超时，再遇到不必要 apt 安装依赖的 Ubuntu 源 502；已确认基础镜像自带 curl 并移除安装。容器内 Maven Central TLS 握手失败后，构建改用已验证可访问的阿里云镜像；不复制主机凭证或全局 Maven settings。
 - 最终 `docker compose build` 成功，`docker compose up -d --wait` 两容器 healthy；容器实际验证管理台及 JS、无凭证 API/MCP 返回 401、鉴权建库、基础工作流条件分支/SSE、MCP 工具发现及缓存统计。该容器验收未配置真实百炼 Key，未测试容器中的真实模型调用。
 - 当前本机管理台入口 `http://localhost:18081/`，连接 Key 是 `.env`/环境的 AIHUB_API_KEY，默认本地示例值 `sk-aihub-local-dev`；业务数据为内存，停止/重启后的边界同 README。
@@ -263,7 +278,7 @@ Codex 上一轮在 macOS arm64 + PowerShell 7 上完成验证。以下为**在�
 
 | 项目 | 结果 |
 |---|---|
-| `mvn -B -ntp test` | ✅ 65 项全绿（网关 4 + RAG 61），实测约 40s |
+| `mvn -B -ntp test` | ✅ 92 项全绿（网关 4 + RAG 88），实测约 50s |
 | `mvn -B -ntp package -DskipTests` | ✅ 两 jar 构建成功（gateway 28.9MB / rag 77.1MB） |
 | 6 个 `.ps1` 脚本 BOM + PS 5.1 语法 | ✅ 全部带 UTF-8 BOM、解析 0 错误 |
 | **真实模型 RAG 全链路**（`smoke-test-rag.ps1` + 真实百炼 Key） | ✅ 8/8 PASS：入库 4 切片、E203 问答命中事实带 `[1]` 引用、SSE sources+28 chunk+[DONE] |

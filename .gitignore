@@ -17,6 +17,10 @@ logs/
 .env
 application-local.yml
 
+# runtime 检查点（运行记录落盘目录，可重建）
+data/
+**/data/runtime/
+
 # os
 .DS_Store
 Thumbs.db

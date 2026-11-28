@@ -1,0 +1,57 @@
+package com.aihub.rag.runtime;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 运行快照（API 边界）。
+ *
+ * <p>刻意不直接返回 {@link AgentRun}：消息轨迹可能包含大量工具输出与 system 提示，
+ * 既无必要也容易泄露内部提示词。对外只暴露状态、计划、进度与预算。
+ */
+public record RunView(
+        String id,
+        String kbId,
+        String question,
+        String state,
+        List<PlanStep> plan,
+        String currentStep,
+        List<String> pendingApprovals,
+        String answer,
+        String error,
+        int modelCalls,
+        int toolCalls,
+        long tokensEstimated,
+        long elapsedMs,
+        int messagesCount,
+        long startedAtMs,
+        long finishedAtMs,
+        BudgetView budget) {
+
+    /** 预算上限，方便前端直接画进度条。 */
+    public record BudgetView(int maxModelCalls, int maxToolCalls, long maxTokens, long deadlineMs) {
+    }
+
+    public static RunView of(AgentRun run, RuntimeSettings settings) {
+        PlanStep current = run.currentStep();
+        return new RunView(
+                run.id,
+                run.kbId,
+                run.question,
+                run.state,
+                run.plan == null ? List.of() : new ArrayList<>(run.plan),
+                current == null ? null : current.id() + " " + current.goal(),
+                new ArrayList<>(run.pendingApprovals),
+                run.answer,
+                run.error,
+                run.modelCalls,
+                run.toolCalls,
+                run.tokensEstimated,
+                run.elapsedMs(),
+                run.messages.size(),
+                run.startedAtMs,
+                run.finishedAtMs,
+                new BudgetView(settings.maxModelCalls(), settings.maxToolCalls(),
+                        settings.maxTokens(), settings.deadlineMs()));
+    }
+}
