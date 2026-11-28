@@ -8,7 +8,7 @@
 
 ## 一、项目定位
 
-Java 自研的企业级 AI 应用平台，对标 Dify / 扣子（Coze）核心链路，用于个人作品集（27 届春招投递 AI 应用 / Agent / 高性能后端岗）。
+Java 自研的开源企业级 AI 应用平台，对标 Dify / 扣子（Coze）核心链路，提供模型网关、知识库问答、工作流编排与 Agent 能力。
 
 **不追求功能广度，追求四个技术难点的深度**：
 1. 模型网关治理（限流、熔断降级、重试、计量）
@@ -74,7 +74,7 @@ AIHub/
 
 ## 四、给接手者的第一批任务（按优先级）
 
-### P0：W5 评测端到端验收（最重要，简历数字来源）
+### P0：W5 评测端到端验收与基线报告
 1. 启动 gateway + rag（见第六节命令）
 2. 建 KB → 上传 `docs/sample/` 三份文档 → 等 READY
 3. `POST /v1/kb/{kbId}/eval/dataset/generate` `{"questionsPerChunk":1}` → 轮询 `GET .../eval/dataset` 直到 READY
@@ -137,16 +137,15 @@ AIHub/
 
 ## 六、构建 / 运行 / 测试
 
-### 环境（本机事实）
-- JDK：**17** 在 `D:\jdk17`（PATH 里的 `java` 是 1.8，**必须先设 JAVA_HOME**）
-- Maven：3.9.9（`D:\DevelopTools\maven\apache-maven-3.9.9`）
-- OS：Windows，**PowerShell 5.1**（不是 pwsh 7）
-- Docker Desktop 已安装但**默认未启动**
-- 依赖镜像走阿里云 Maven
+### 开发环境要求
+- JDK：**17+**，`JAVA_HOME` 指向安装目录，确保 PATH 中的 `java` 与其一致
+- Maven：**3.9+**
+- 冒烟脚本：Windows PowerShell 5.1；macOS / Linux 使用 PowerShell 7
+- 容器部署需要安装并启动 Docker Desktop 或 Docker Engine
 
 ### 命令
 ```powershell
-$env:JAVA_HOME = 'D:\jdk17'
+# 预先将 JAVA_HOME 配置为 JDK 17+ 的实际安装目录
 $env:Path = "$env:JAVA_HOME\bin;" + $env:Path
 
 # 构建（跳过测试）
@@ -171,10 +170,9 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 1. **POST JSON 必须走文件**：PowerShell 向 `curl.exe` 传 `-d '{"a":1}'` 会剥双引号 → 用 UTF-8 无 BOM 写临时文件 + `--data-binary @file`（脚本里已有 `Post-Json` helper 可复用）
 2. **.ps1 脚本必须带 UTF-8 BOM**：PS 5.1 对无 BOM 的 UTF-8 中文脚本按 GBK 误读，会报奇怪的解析错误
 3. **脚本执行策略**：用 `powershell -NoProfile -ExecutionPolicy Bypass -File xxx.ps1`
-4. **git 推送**：GitHub 直连不稳，用代理 `git -c http.proxy=http://127.0.0.1:7897 push`（本机 Clash 端口 7897）
-5. **commit message 中文**：用 UTF-8（无 BOM）写临时文件，`git commit -F file`；直接 `-m "中文"` 会变 GBK 乱码
+4. **commit message 中文**：遇到终端编码问题时，用 UTF-8（无 BOM）写临时文件，`git commit -F file`
 
-## 七、关键设计决策（面试深挖点，改动前务必理解）
+## 七、关键设计决策
 
 1. **限流桶维度 = apiKey+model**：容量=qpm（允许分钟级突发），补充速率=qpm/60。选令牌桶不是漏桶：上游模型 API 既有 RPM 也有突发。Redis 实现用 Lua 原子 refill+扣减；Redis 故障 fail-open（限流组件不可用不该拖垮网关）
 2. **熔断降级只在首字节之前**：SSE 一旦开始转发 chunk 就无法中途换上游，因此重试/降级必须发生在建立上游流之前
@@ -193,19 +191,19 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 
 | 问题 | 影响 | 建议 |
 |---|---|---|
-| 评测指标函数无独立单测 | 指标算错会污染简历数字 | 补 `EvalMetricsTest`（手工构造 ranked/golden） |
-| Agent/W5 无端到端脚本 | 未验证即写进简历有风险 | P0/P2 任务 |
+| 评测指标函数无独立单测 | 指标算错会影响评测结论 | 补 `EvalMetricsTest`（手工构造 ranked/golden） |
+| Agent/W5 无端到端脚本 | 功能可用性与真实模型质量尚缺验收依据 | P0/P2 任务 |
 | `McpServerController` 无会话状态 | 严格 MCP 客户端可能要求 session id | 生产接入多客户端时升级 streamable HTTP |
 | 存储全内存 | 重启丢数据 | 部署阶段 MySQL/Milvus/ES 实现 |
 | `FailNodeExecutor` 为测试专用节点类型 | 生产 DSL 暴露了测试节点 | 后续按 profile 隔离（如 `@Profile("test")` 或从 allowedTypes 剔除） |
 | `EvalService` 中 `acc[2]`（judge 累计）仅 FULL 模式累加，其他模式 accuracy=null | 报告可能让读者困惑 | 前端/README 明确标注「仅 FULL 评估答案正确率」 |
 | `WorkflowRun`/`EvalRunRecord` 无持久化 | 重启丢运行记录 | 与存储升级一并处理 |
 | Gateway `ssePump` 用平台线程池 | 高并发长连接成本高 | JDK 21 虚拟线程（W8+） |
-| README 评测表仍是占位 | 简历数字缺失 | W5 验收后回填 |
+| README 评测表仍是占位 | 缺少可复现的检索质量基线 | W5 验收后回填 |
 
 ## 九、代码约定
 
-1. **注释用中文**，且要求写「为什么」而非「是什么」——这些注释是面试答题素材，改动时保持这个风格
+1. **注释用中文**，优先说明设计原因、约束与取舍，帮助贡献者理解和维护代码
 2. 每个 `@Component`/`@Service` 类顶部有 Javadoc 说明职责与设计取舍
 3. 新功能优先「接口 + 内存实现 + 部署升级路径」三层：如 `VectorStore`/`RateLimiter`/`UsageRecorder`
 4. 单元测试放 `src/test/java`，**不依赖外部 API Key**（LLM 相关逻辑用 template/fail 节点替代测试）
@@ -221,7 +219,8 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 ## 十一、验收命令速查（供接手者复制）
 
 ```powershell
-$env:JAVA_HOME = 'D:\jdk17'; $env:Path = "$env:JAVA_HOME\bin;" + $env:Path
+# 预先将 JAVA_HOME 配置为 JDK 17+ 的实际安装目录
+$env:Path = "$env:JAVA_HOME\bin;" + $env:Path
 mvn -B -ntp package -DskipTests     # 必须成功
 mvn -B -ntp test                    # 必须 17 tests 全绿
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test.ps1 -ApiKey $env:DASHSCOPE_API_KEY

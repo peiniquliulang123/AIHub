@@ -69,7 +69,7 @@ $chat = @{question='E203 告警怎么处理？'; stream=$false} | ConvertTo-Json
 Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Body $chat -ContentType 'application/json; charset=utf-8'
 ```
 
-关键设计决策（面试深挖点）：
+关键设计决策：
 
 - 限流桶维度为什么是 apiKey+model？容量=qpm 允许分钟级突发、补充速率=qpm/60 的取舍
 - 为什么双路召回？BM25 强在专有名词精确匹配（E203 这类告警码），向量强在语义泛化

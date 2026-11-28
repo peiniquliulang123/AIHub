@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 /**
  * 按供应商维度的熔断器注册表。
  *
- * <p>参数（面试可讲）：滑动窗口 10 次、失败率 50%、开路 10s 后半开、半开放行 3 次探测。
+ * <p>熔断参数：滑动窗口 10 次、失败率 50%、开路 10s 后半开、半开放行 3 次探测。
  * minimumNumberOfCalls=5 避免偶发抖动直接触发熔断。
  */
 @Component

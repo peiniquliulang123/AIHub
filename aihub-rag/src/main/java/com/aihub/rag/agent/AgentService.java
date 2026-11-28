@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 /**
  * Agent 核心：Function Calling 任务循环。
  *
- * <p>循环语义（面试深挖点）：
+ * <p>循环语义：
  * <ul>
  *   <li>每轮把「助手消息（含 tool_calls）+ 工具结果消息（role=tool）」回填给模型，实现自纠错</li>
  *   <li>终止条件：模型不再发起工具调用（产出最终回答）/ 达到最大轮次</li>
