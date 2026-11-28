@@ -1,5 +1,10 @@
 server:
   port: 8080
+  servlet:
+    # 强制响应声明 charset=UTF-8：PS 5.1 的 Invoke-RestMethod 依赖该声明解码中文 / SSE 文本
+    encoding:
+      charset: UTF-8
+      force-response: true
 
 spring:
   application:

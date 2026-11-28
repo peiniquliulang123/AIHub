@@ -1,5 +1,11 @@
 server:
   port: 8081
+  servlet:
+    # 强制所有响应声明 charset=UTF-8：Spring Boot 3 默认不附加 charset，
+    # Windows PowerShell 5.1 的 Invoke-RestMethod 会按 ISO-8859-1 解码中文导致乱码
+    encoding:
+      charset: UTF-8
+      force-response: true
 
 spring:
   application:
