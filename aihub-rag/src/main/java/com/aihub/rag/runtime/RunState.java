@@ -9,6 +9,7 @@ package com.aihub.rag.runtime;
  *                                   ├──▶ CANCELLED
  *                                   ├──▶ EXPIRED      （预算耗尽，强制收尾）
  *                                   ├──▶ WAITING_APPROVAL ──审批──▶ ACTING
+ *                                   ├──▶ NEEDS_RECONCILE ──核实──▶ INTERRUPTED
  *                                   └──▶ INTERRUPTED  （进程重启后由恢复扫描标记）
  *
  *   INTERRUPTED ──resume──▶ ACTING
@@ -22,6 +23,8 @@ public enum RunState {
     PLANNING,
     ACTING,
     WAITING_APPROVAL,
+    /** 写调用可能已生效，必须只读核实或人工确认结果，不能静默重放。 */
+    NEEDS_RECONCILE,
     INTERRUPTED,
     SUCCEEDED,
     FAILED,
@@ -35,7 +38,7 @@ public enum RunState {
 
     /** 需要人工或恢复介入才能继续的状态。 */
     public boolean resumable() {
-        return this == INTERRUPTED;
+        return this == INTERRUPTED || this == NEEDS_RECONCILE;
     }
 
     public static RunState parse(String name) {

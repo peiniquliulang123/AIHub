@@ -28,12 +28,29 @@
 | W8 | 语义缓存：精确命中 → 语义命中、TTL/LRU、资料版本隔离、完整流才回填 | ✅ | `InMemorySemanticCacheTest` / `RagCacheTest` / `GatewayStreamTest` |
 | **W9** | **Agent Runtime：状态机、检查点/崩溃恢复、显式计划、四维预算、写工具审批、并行工具、运行 API** | ✅ | `AgentRuntimeTest` 13 + `RunStoreRecoveryTest` 4 + `ToolRegistryTest` 4 + `CalculatorToolTest` 4 + `RuntimeHttpIntegrationTest` 2 |
 
-### 1.3 环境与验证命令
+### 1.3 M1 首批交接（2026-11-28）
+
+当前验证：mvn verify 共 **119 项全绿**（gateway 4 + rag 115）；M1 新增 27 项（幂等故障窗口 13 + 工单去重 8 + HTTP 核实 6），没有调用真实模型。
+
+本轮只交付可靠性的第一个可验收切片；M1 整体未完成。
+
+| 交付 | 状态 | 验证入口 |
+|---|---|---|
+| 稳定幂等键与内置写工具原子去重 | 已实现 | TicketStoreIdempotencyTest；并发同键仅一条、参数冲突拒绝 |
+| 写调用前意图快照、结果确认后记录 | 已实现 | RuntimeIdempotencyTest；保存失败前/后注入、重新读盘 |
+| NEEDS_RECONCILE 与只读核实 | 已实现 | 未知结果不重放、不进入下一模型请求或预算收尾 |
+| 人工核实 API 与显式继续 | 已实现 | RuntimeReconciliationHttpTest；400/409、幂等、SSE、取消后只补事实 |
+| 部分审批重启、策略升级 | 已实现 | 未批准调用仍需审批；旧只读调用不能绕过新审批要求 |
+| 步骤级重试、补偿声明/手动触发 | 未实现 | M1 下一批，不能写成已完成 |
+
+意图记录随 FileRunStore 快照提交，不是独立追加 WAL。TicketStore 的幂等凭证仍是内存；进程重启后查不到业务结果，默认继续 UNKNOWN，由人工核实，绝不因“查不到”推断未执行。旧执行入口 /v1/agent/chat 没有复制新功能。
+
+### 1.4 环境与验证命令
 
 ```powershell
 # 前置：JDK 17、Maven 3.9+（本机 JAVA_HOME=D:\jdk17，注意 PATH 里的 java 可能是 1.8）
-mvn -B -ntp test                     # 全量 92 项，约 50s，不需要模型 Key
-mvn -B -ntp -pl aihub-rag test       # 只跑 RAG 模块（88 项），日常开发用这个
+mvn -B -ntp test                     # 全量 119 项，不需要模型 Key
+mvn -B -ntp -pl aihub-rag test       # 只跑 RAG 模块（115 项），日常开发用这个
 
 # 已知环境问题（与代码无关）：
 #   mvn verify 的 spring-boot:repackage 会因 target/*.jar 被占用而失败（Windows 文件锁），
@@ -129,7 +146,7 @@ AgentRuntime（状态机驱动，每 run 一把 ReentrantLock）
 "重试"是 Agent 系统里最危险的动作 —— 重试读操作无害，重试写操作会产生重复业务效果。
 真正的难点是定义**在什么边界上可以安全重放**。
 
-**现状**：有状态机与检查点，但**没有幂等键**：`resume` 时"工具已执行、结果未落盘"的窗口会重复执行。
+**现状（M1 首批后）**：已有稳定幂等键、调用前意图快照和未知结果核实屏障；resume 不会默认重放未确认的写调用。内存工单记录丢失或外部工具无查询能力时需要人工核实。步骤级重试、补偿登记仍未实现。
 
 **目标设计（M1）**：
 1. **幂等键**：`idempotencyKey = hash(runId + toolCallId)`，随工具调用一起传入 `ToolContext`；
@@ -354,7 +371,7 @@ Agent 的任务成功率**完全没有测**（这是当前最大的证据缺口�
 
 | 里程碑 | 主题 | 关键交付 | 依赖 | 预估 |
 |---|---|---|---|---|
-| **M1（W10）** | 可靠性 | 幂等键、intent log、步骤级重试、补偿登记 | — | 3–4 天 |
+| **M1（W10，进行中）** | 可靠性 | ✅ 幂等键、快照意图/核实；待做步骤级重试、补偿登记 | — | 3–4 天 |
 | **M2（W11）** | 上下文工程 | token 校准、工具结果压缩、滚动摘要、情景记忆 | M1（恢复语义稳定） | 4–5 天 |
 | **M3（W12）** | 规划与控制 | 偏离检测/重规划、reflection 开关、Schema 校验、依赖 DAG | M1 | 4–5 天 |
 | **M4（W13）** | Agent 评测 | 任务集 20 条、轨迹断言、pass^k、脚本与报告 | M3（工具序列稳定） | 3–4 天 |
@@ -415,7 +432,7 @@ test(runtime): 补 repeatedResumeDoesNotDuplicateWrite
 
 | # | 缺陷 | 影响 | 建议 |
 |---|---|---|---|
-| R1 | 无幂等键 | `resume` 可能重复产生写副作用 | M1 幂等键 + intent log |
+| R1 | M1 首批已增加幂等键与未知结果屏障 | 内存业务记录丢失或外部工具无结果查询时，仍需人工核实 | 外部业务持久凭证与后续可靠性工作；禁止默认重放 |
 | R2 | 预算有界超出（收尾 +1、批内工具一批） | 严格配额场景不适用 | 已在文档声明；如需严格，改为批前逐个扣减 |
 | R3 | 驱动线程持锁跨越模型调用 | 同时刻的审批/取消请求会等待 | 改为"锁只保护状态变更"，模型调用在锁外 |
 | R4 | 单实例文件存储，无租约 | 多实例下同一 run 可能被两个进程驱动 | 文件锁（`FileLock`）先做单机多进程；再谈分布式 |
@@ -457,7 +474,8 @@ test(runtime): 补 repeatedResumeDoesNotDuplicateWrite
 | GET | `/v1/runtime/runs/{id}/events` | SSE，`after` / `Last-Event-ID` 重放 |
 | POST | `/v1/runtime/runs/{id}/approve` | `{toolCallId, approved, note?}` |
 | POST | `/v1/runtime/runs/{id}/cancel` | 取消（步骤边界生效） |
-| POST | `/v1/runtime/runs/{id}/resume` | 从检查点恢复 |
+| POST | `/v1/runtime/runs/{id}/resume` | 先核实并补齐旧批次，再从检查点继续；未知写入不重放 |
+| POST | `/v1/runtime/runs/{id}/reconcile` | `{toolCallId, result}` 记录人工核实事实；相同结果幂等，非取消运行仍须显式 resume |
 | GET | `/v1/runtime/tools` | 工具清单 + `approvalRequired` |
 
 ### 8.2 配置项
@@ -475,7 +493,7 @@ aihub:
     mcp-tools: true                # 是否接入 MCP 工具
 ```
 
-### 8.3 测试清单（92 项）
+### 8.3 测试清单（119 项）
 
 | 模块 | 数量 | 代表测试 |
 |---|---|---|
@@ -485,8 +503,8 @@ aihub:
 | Cache / 流 | 9 | `InMemorySemanticCacheTest`、`GatewayStreamTest` |
 | RAG 检索 / 切片 | 11 | `RagRetrievalTest`、`ChunkerTest` |
 | Eval | 14 | `EvalServiceTest`、`EvalMetricsTest`、`EvalHttpIntegrationTest` |
-| **Runtime（W9）** | **23** | `AgentRuntimeTest`、`RunStoreRecoveryTest`、`ToolRegistryTest`、`RuntimeHttpIntegrationTest` |
-| 其他（应用上下文） | 4 | — |
+| **Runtime（W9）** | **27** | `AgentRuntimeTest`、`RunStoreRecoveryTest`、`ToolRegistryTest`、`RuntimeHttpIntegrationTest` |
+| **M1 首批** | **27** | RuntimeIdempotencyTest 13、TicketStoreIdempotencyTest 8、RuntimeReconciliationHttpTest 6 |
 
 ### 8.4 相关文档
 

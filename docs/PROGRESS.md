@@ -76,13 +76,14 @@ AIHub/
 | W6 工作流引擎（DSL/调度/恢复/重试/超时/SSE） | ✅ | ✅ 12 引擎 + 3 HTTP 集成 | ✅ 实际 jar 脚本/浏览器，本地模型桩；真实模型待配置 Key |
 | W7 Agent（FC 循环/MCP/记忆） | ✅ | ✅ 10 机制 + 2 HTTP 集成 | ✅ 实际 jar 脚本/浏览器，本地模型桩；真实模型待配置 Key |
 | W8 语义缓存 | ✅ | ✅ 缓存/问答集成/中断流共 9 项 | ✅ 脚本与浏览器；真实阈值校准待测 |
-| W9 Agent Runtime（状态机/检查点/恢复/预算/审批/并行工具） | ✅ | ✅ 运行时 21 项 + HTTP 集成 2 项 | ✅ 离线 HTTP 端到端（本地模型桩）；真实模型与多实例待验证 |
+| M1 首批（幂等键/意图记录/未知写入核实） | ✅ | 故障窗口、业务去重、HTTP 核实回归 | 离线机制与 API；真实业务与模型待验证 |
+| W9 Agent Runtime（状态机/检查点/恢复/预算/审批/并行工具） | ✅ | ✅ W9 运行时 25 项 + HTTP 集成 2 项 | ✅ 离线 HTTP 端到端（本地模型桩）；真实模型与多实例待验证 |
 | 轻量管理台 | ✅ 同源静态单页 | ✅ JS 语法/DOM 一致性检查 | ✅ Chrome 实际操作六个页面，1440/390px，无 JS 异常 |
 | 双服务 Compose | ✅ 镜像构建/启动/健康检查 | ✅ compose config | ✅ 两容器 healthy，页面/鉴权/建库/工作流分支+SSE/MCP发现/缓存统计通过 |
 
-测试总数：**92 项全绿**（网关 4 + RAG 88），`mvn verify` 打包成功。离线协议桩只验证流程与契约，不支持真实模型质量结论。
+测试总数：**119 项全绿**（网关 4 + RAG 115），`mvn verify` 打包成功。离线协议桩只验证流程与契约，不支持真实模型质量结论。
 
-W9 运行时新增 23 项：`AgentRuntimeTest` 13（规划/审批/预算/并行/取消/快照）、`RunStoreRecoveryTest` 4（快照往返/中断恢复/终态不被改写/损坏文件跳过）、`ToolRegistryTest` 4（来源优先/降级/审批策略）、`CalculatorToolTest` 4、`RuntimeHttpIntegrationTest` 2（HTTP 提交轮询与审批回调）。
+W9 运行时新增 27 项：`AgentRuntimeTest` 13（规划/审批/预算/并行/取消/快照）、`RunStoreRecoveryTest` 4（快照往返/中断恢复/终态不被改写/损坏文件跳过）、`ToolRegistryTest` 4（来源优先/降级/审批策略）、`CalculatorToolTest` 4、`RuntimeHttpIntegrationTest` 2（HTTP 提交轮询与审批回调）。
 
 ## 四、给接手者的第一批任务（按优先级）
 
@@ -227,7 +228,17 @@ java -jar aihub-rag/target/aihub-rag-0.1.0-SNAPSHOT.jar --server.port=18081
 
 ## 十、交接记录（2026-11-28）
 
-### 当前轮：W9 Agent Runtime
+### 当前轮：M1 首批可靠性（2026-11-28）
+
+- 对齐新交接 docs/ROADMAP.md 后，仅推进 M1 幂等键与意图/结果核实，不再按历史 W5 P0 扩充语料。
+- 执行器生成 runId + toolCallId 的稳定 SHA-256 键，通过 ToolContext 传递；TicketStore 在进程内原子去重、同键异参拒绝，CreateTicketTool 提供只读结果查询。
+- 工具调用前提交意图快照、确认结果后提交凭证；存储异常不再被当作普通工具错误，也不以 FAILED 覆盖可能已提交的结果。worker 只执行工具，driver 保存记录。
+- 启动核查覆盖部分审批。未知写入停在 NEEDS_RECONCILE，resume 仅查询凭证；没有结果则不重放，也不继续请求模型。新审批要求不能被旧只读快照绕过。
+- 新增 POST /v1/runtime/runs/{id}/reconcile；查询暴露 uncertainCalls，人工确认后显式 resume。重复核实幂等、结果不可覆盖。已取消运行允许补录事实，但保持终态。
+- 本轮 mvn verify：119 项通过（gateway 4 + rag 115），两服务打包成功。新增 RuntimeIdempotencyTest 13、TicketStoreIdempotencyTest 8、RuntimeReconciliationHttpTest 6，覆盖快照保存前/后故障、重新读盘与 MockMvc/SSE；无真实模型调用，既有断言未改弱。
+- 边界：仍为快照而非 WAL，无 fsync/多实例租约；TicketStore 仍是内存，不承诺跨系统 exactly-once。步骤重试与补偿登记尚未做，M1 整体进行中。
+
+### 历史轮：W9 Agent Runtime
 
 - 新增 `com.aihub.rag.runtime`：把「一次任务」从方法内循环改成可持久化的运行对象。状态机 `QUEUED → PLANNING → ACTING → WAITING_APPROVAL / INTERRUPTED → 终态`，每次转换都落盘检查点（`<store-dir>/<runId>.json`，tmp + 原子替换）。
 - **崩溃恢复**：启动扫描把非终态运行标记为 `INTERRUPTED` 并留事件，**不自动重跑**（节点可能有副作用），由 `POST /v1/runtime/runs/{id}/resume` 从检查点继续；已完成的工具调用不会重复执行。这是「快照式恢复」，不是 WAL，也不是 exactly-once。

@@ -39,6 +39,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  *   POST /v1/runtime/runs/{id}/approve     审批待执行的工具调用
  *   POST /v1/runtime/runs/{id}/cancel      取消
  *   POST /v1/runtime/runs/{id}/resume      从检查点恢复
+ *   POST /v1/runtime/runs/{id}/reconcile   记录人工核实结果，随后显式 resume
  * </pre>
  *
  * <p>与同步的 {@code /v1/agent/chat} 的区别：这里提交即返回，执行过程通过状态与事件观察，
@@ -75,6 +76,9 @@ public class RuntimeController {
     }
 
     public record ApproveReq(String toolCallId, Boolean approved, String note) {
+    }
+
+    public record ReconcileReq(String toolCallId, String result) {
     }
 
     // ---------------------------------------------------------------- 提交与查询
@@ -139,6 +143,12 @@ public class RuntimeController {
     @PostMapping("/runs/{id}/resume")
     public RunView resume(@PathVariable String id) {
         return RunView.of(runtime.resume(id), settings);
+    }
+
+    /** 人工提交已核查的业务结果；记录后仍需显式 resume，不自动触发任何写操作。 */
+    @PostMapping("/runs/{id}/reconcile")
+    public RunView reconcile(@PathVariable String id, @RequestBody ReconcileReq req) {
+        return RunView.of(runtime.reconcile(id, req.toolCallId(), req.result()), settings);
     }
 
     // ---------------------------------------------------------------- 事件流

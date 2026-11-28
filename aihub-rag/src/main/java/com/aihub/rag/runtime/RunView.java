@@ -7,7 +7,7 @@ import java.util.List;
  * 运行快照（API 边界）。
  *
  * <p>刻意不直接返回 {@link AgentRun}：消息轨迹可能包含大量工具输出与 system 提示，
- * 既无必要也容易泄露内部提示词。对外只暴露状态、计划、进度与预算。
+ * 既无必要也容易泄露内部提示词。对外暴露状态、计划、预算及人工核实必需的调用参数。
  */
 public record RunView(
         String id,
@@ -17,6 +17,7 @@ public record RunView(
         List<PlanStep> plan,
         String currentStep,
         List<String> pendingApprovals,
+        List<ToolExecution> uncertainCalls,
         String answer,
         String error,
         int modelCalls,
@@ -42,6 +43,8 @@ public record RunView(
                 run.plan == null ? List.of() : new ArrayList<>(run.plan),
                 current == null ? null : current.id() + " " + current.goal(),
                 new ArrayList<>(run.pendingApprovals),
+                run.toolExecutions.values().stream()
+                        .filter(e -> e.sideEffect() && !e.completed()).toList(),
                 run.answer,
                 run.error,
                 run.modelCalls,

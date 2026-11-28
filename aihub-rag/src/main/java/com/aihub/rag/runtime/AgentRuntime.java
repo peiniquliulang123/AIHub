@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -105,9 +106,8 @@ public class AgentRuntime {
     // ---------------------------------------------------------------- 生命周期
 
     /**
-     * 启动恢复：上一次进程死在半路的运行（QUEUED/PLANNING/ACTING）不会被静默重跑，
-     * 而是标记为 INTERRUPTED 并留事件，由调用方决定是否 {@code resume}。
-     * 不自动续跑的理由：节点可能有副作用，重启即重放会重复产生业务效果。
+     * 启动核查所有非终态，包括部分审批。未确认写入进入 NEEDS_RECONCILE，
+     * 未授权批次继续等待审批，其他运行进入 INTERRUPTED；启动本身不执行工具。
      */
     @PostConstruct
     public void recoverOnBoot() {
@@ -124,11 +124,19 @@ public class AgentRuntime {
                     continue;
                 }
                 String previous = run.state;
-                run.transition(RunState.INTERRUPTED);
-                run.event("run_interrupted",
-                        "进程重启：从 " + previous + " 中断，等待 resume 继续");
-                store.save(run);
-                log.warn("[runtime] 运行 {} 被标记为 INTERRUPTED（原状态 {}）", run.id, previous);
+                if (hasUncertainWrites(run)) {
+                    run.toolExecutions.replaceAll((id, execution) ->
+                            execution.sideEffect() && !execution.completed() ? execution.unknown() : execution);
+                    run.transition(RunState.NEEDS_RECONCILE);
+                    run.event("reconcile_required", "存在意图但结果未确认；禁止重放写入");
+                } else if (run.stateEnum() == RunState.WAITING_APPROVAL && !run.pendingApprovals.isEmpty()) {
+                    continue; // 未批准的调用不能被启动恢复提升为已授权。
+                } else {
+                    run.transition(RunState.INTERRUPTED);
+                    run.event("run_interrupted", "进程重启：从 " + previous + " 中断，等待 resume 继续");
+                }
+                checkpoint(run);
+                log.warn("[runtime] 运行 {} 恢复为 {}（原状态 {}）", run.id, run.state, previous);
             } finally {
                 run.lock.unlock();
             }
@@ -149,7 +157,7 @@ public class AgentRuntime {
         run.messages.add(Map.of("role", "system", "content", BASE_SYSTEM + "\n当前知识库 ID：" + kbId));
         run.messages.add(Map.of("role", "user", "content", question));
         run.event("run_created", "kbId=" + kbId);
-        store.save(run);
+        checkpoint(run);
         submitDrive(run);
         return run;
     }
@@ -188,12 +196,16 @@ public class AgentRuntime {
                         + (note == null || note.isBlank() ? "" : "：" + note);
                 run.event("tool_rejected", name + " (" + toolCallId + ")");
             } else {
-                try {
-                    result = invoke(run, call, tools.resolve());
-                } catch (Exception e) {
-                    result = "工具执行失败: " + rootMessage(e);
+                // 授权决定必须和意图一起先落盘，结果未知时不能靠再次审批重放。
+                run.pendingApprovals.remove(toolCallId);
+                Map<String, RuntimeTool> available = tools.resolve();
+                prepareIntent(run, call, available);
+                ToolOutcome outcome = invoke(run, call, available);
+                acceptOutcome(run, call, outcome);
+                if (outcome.unknown()) {
+                    return run;
                 }
-                run.toolCalls++;
+                result = outcome.result();
                 run.event("tool_approved", name + " (" + toolCallId + ")");
             }
             run.pendingResults.put(toolCallId, result);
@@ -202,10 +214,10 @@ public class AgentRuntime {
                 materializeBatch(run);
                 run.transition(RunState.ACTING);
                 run.event("approval_completed", "批次已全部处理，继续执行");
-                store.save(run);
+                checkpoint(run);
                 submitDrive(run);
             } else {
-                store.save(run);
+                checkpoint(run);
             }
             return run;
         } finally {
@@ -230,7 +242,7 @@ public class AgentRuntime {
             if (!run.stateEnum().terminal()) {
                 run.transition(RunState.CANCELLED);
                 run.event("run_cancelled", "用户取消");
-                store.save(run);
+                checkpoint(run);
             }
             return run;
         } finally {
@@ -254,12 +266,55 @@ public class AgentRuntime {
             run.cancelRequested = false;
             run.transition(RunState.ACTING);
             run.event("run_resumed", "从检查点恢复，保留 " + run.messages.size() + " 条消息");
-            store.save(run);
+            checkpoint(run);
         } finally {
             run.lock.unlock();
         }
         submitDrive(run);
         return run;
+    }
+
+    /** 人工只提交已核查结果；同结果重试幂等，不允许覆盖已经确认的事实。 */
+    public AgentRun reconcile(String runId, String toolCallId, String result) {
+        if (toolCallId == null || toolCallId.isBlank() || result == null || result.isBlank()) {
+            throw new IllegalArgumentException("toolCallId 和已核查 result 不能为空");
+        }
+        AgentRun run = store.get(runId);
+        if (!run.lock.tryLock()) {
+            throw new IllegalStateException("运行正在执行中，请稍后核实");
+        }
+        try {
+            ToolExecution execution = run.toolExecutions.get(toolCallId);
+            if (execution == null) {
+                throw new IllegalArgumentException("找不到执行意图: " + toolCallId);
+            }
+            if (execution.completed()) {
+                if (!result.equals(execution.result())) {
+                    throw new IllegalStateException("已确认结果不可覆盖");
+                }
+                return run;
+            }
+            boolean cancelled = run.stateEnum() == RunState.CANCELLED;
+            if ((run.stateEnum() != RunState.NEEDS_RECONCILE && !cancelled) || !execution.sideEffect()) {
+                throw new IllegalStateException("运行不在待核实状态");
+            }
+            requireCall(run, toolCallId);
+            try {
+                acceptOutcome(run, requireCall(run, toolCallId), new ToolOutcome(result, false));
+                run.pendingApprovals.remove(toolCallId);
+                run.event("tool_reconciled", execution.toolName() + " (" + toolCallId + ")");
+                if (!cancelled) {
+                    run.transition(hasUncertainWrites(run) ? RunState.NEEDS_RECONCILE : RunState.INTERRUPTED);
+                }
+                checkpoint(run);
+            } catch (CheckpointFailure e) {
+                if (cancelled) run.transition(RunState.CANCELLED);
+                throw e;
+            }
+            return run;
+        } finally {
+            run.lock.unlock();
+        }
     }
 
     // ---------------------------------------------------------------- 驱动
@@ -279,20 +334,23 @@ public class AgentRuntime {
                 if (run.cancelRequested && !run.stateEnum().terminal()) {
                     run.transition(RunState.CANCELLED);
                     run.event("run_cancelled", "用户取消");
-                    store.save(run);
+                    checkpoint(run);
                     return;
                 }
                 if (!step(run, available)) {
                     return;
                 }
             }
+        } catch (CheckpointFailure e) {
+            // 保存失败可能发生在原子替换前或之后，不能再写 FAILED 覆盖磁盘上的最后凭证。
+            log.error("[runtime] 检查点失败，停止驱动 runId={}", run.id, e);
         } catch (Exception e) {
             log.error("[runtime] 运行异常 runId={}", run.id, e);
             try {
                 run.error = rootMessage(e);
-                run.transition(RunState.FAILED);
-                run.event("run_failed", run.error);
-                store.save(run);
+                run.transition(hasUncertainWrites(run) ? RunState.NEEDS_RECONCILE : RunState.FAILED);
+                run.event(hasUncertainWrites(run) ? "reconcile_required" : "run_failed", run.error);
+                checkpoint(run);
             } catch (Exception saveError) {
                 log.error("[runtime] 失败状态落盘也失败 runId={}", run.id, saveError);
             }
@@ -304,8 +362,13 @@ public class AgentRuntime {
     /** 推进一步；返回 true 表示还可以继续。 */
     private boolean step(AgentRun run, Map<String, RuntimeTool> available) {
         RunState state = run.stateEnum();
-        if (state.terminal() || state == RunState.WAITING_APPROVAL || state == RunState.INTERRUPTED) {
+        if (state.terminal() || state == RunState.WAITING_APPROVAL || state == RunState.INTERRUPTED
+                || state == RunState.NEEDS_RECONCILE) {
             return false;
+        }
+        // 恢复必须先补齐旧批次；预算收尾和下一轮模型都不能跨过未配对调用。
+        if (!unresolvedCalls(run).isEmpty()) {
+            return restoreBatch(run, available);
         }
         if (run.plan == null) {
             return planning(run);
@@ -334,7 +397,7 @@ public class AgentRuntime {
         }
         run.event("plan_created", steps.size() + " 步: " + goals);
         run.transition(RunState.ACTING);
-        store.save(run);
+        checkpoint(run);
         return true;
     }
 
@@ -394,10 +457,11 @@ public class AgentRuntime {
             run.skipRemainingSteps();
             run.transition(RunState.SUCCEEDED);
             run.event("run_succeeded", preview(answer));
-            store.save(run);
+            checkpoint(run);
             return false;
         }
 
+        validateCallIds(run, calls);
         // 原样保存 assistant(tool_calls)：这是后续 tool 消息能匹配的前提。
         run.messages.add(message);
         StringBuilder names = new StringBuilder();
@@ -422,67 +486,238 @@ public class AgentRuntime {
             }
             run.transition(RunState.WAITING_APPROVAL);
             run.event("approval_required", "等待审批: " + run.pendingApprovals);
-            store.save(run);
+            checkpoint(run);
             return false;
         }
 
         executeBatch(run, calls, available);
-        store.save(run);
+        checkpoint(run);
         return true;
     }
 
+    private record ToolOutcome(String result, boolean unknown) { }
+
     private void executeBatch(AgentRun run, List<Map<String, Object>> calls,
                               Map<String, RuntimeTool> available) {
-        int n = calls.size();
-        String[] results = new String[n];
-        if (settings.parallelTools() && n > 1) {
-            List<Future<String>> futures = new ArrayList<>(n);
+        // 驱动线程先保存全部意图，worker 不修改运行对象，也不吞掉持久化异常。
+        for (Map<String, Object> call : calls) {
+            prepareIntent(run, call, available);
+        }
+        List<Future<ToolOutcome>> futures = new ArrayList<>();
+        if (settings.parallelTools() && calls.size() > 1) {
             for (Map<String, Object> call : calls) {
                 futures.add(workers.submit(() -> invoke(run, call, available)));
             }
-            for (int i = 0; i < n; i++) {
-                results[i] = await(futures.get(i));
+            for (int i = 0; i < calls.size(); i++) {
+                Map<String, Object> call = calls.get(i);
+                acceptOutcome(run, call, await(futures.get(i), run.toolExecutions.get(callId(call))));
             }
         } else {
-            for (int i = 0; i < n; i++) {
-                results[i] = invoke(run, calls.get(i), available);
+            for (Map<String, Object> call : calls) {
+                acceptOutcome(run, call, invoke(run, call, available));
+                if (hasUncertainWrites(run)) {
+                    return; // 串行批次尚未执行的写意图也按未知处理，绝不擅自继续。
+                }
             }
         }
-        // 严格按模型给出的调用顺序回填，保证协议配对与可重放
-        for (int i = 0; i < n; i++) {
-            run.messages.add(toolMessage(calls.get(i), results[i]));
-            run.markStepDone(callName(calls.get(i)));
-            run.event("tool_result", callName(calls.get(i)) + " -> " + preview(results[i]));
+        if (!hasUncertainWrites(run)) {
+            materializeBatch(run);
         }
-        run.toolCalls += n;
     }
 
-    private String await(Future<String> future) {
+    private ToolOutcome await(Future<ToolOutcome> future, ToolExecution execution) {
         try {
             return future.get();
         } catch (ExecutionException e) {
-            return "工具执行失败: " + rootMessage(e.getCause());
+            return new ToolOutcome("工具执行失败: " + rootMessage(e.getCause()), execution.sideEffect());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return "工具执行被中断";
+            return new ToolOutcome("工具执行被中断", execution.sideEffect());
         }
     }
 
-    /** 执行单个调用；失败转成文本结果，交给模型自纠错，而不是让整次运行失败。 */
-    private String invoke(AgentRun run, Map<String, Object> call,
-                          Map<String, RuntimeTool> available) {
-        String name = callName(call);
-        RuntimeTool tool = available.get(name);
+    /** 意图写入成功是调用工具的前置条件；模型不能传入或覆盖上下文里的幂等键。 */
+    private void prepareIntent(AgentRun run, Map<String, Object> call,
+                               Map<String, RuntimeTool> available) {
+        String id = callId(call);
+        ToolExecution existing = run.toolExecutions.get(id);
+        if (existing != null && existing.completed()) {
+            run.pendingResults.put(id, existing.result());
+            return;
+        }
+        RuntimeTool tool = available.get(callName(call));
+        boolean sideEffect = tool != null && tools.needsApproval(tool.spec());
+        Map<String, Object> args;
+        String validationFailure = null;
+        try {
+            args = callArgs(call);
+        } catch (IllegalArgumentException e) {
+            args = Map.of();
+            validationFailure = "工具执行失败: " + e.getMessage();
+        }
+        ToolContext context = ToolContext.forCall(run.id, run.kbId, id);
+        ToolExecution intent = new ToolExecution(id, callName(call), args,
+                context.idempotencyKey(), sideEffect, ToolExecution.INTENT, null);
+        if (validationFailure != null) {
+            intent = intent.confirmed(validationFailure); // JSON 解析失败，工具尚未被调用。
+            run.pendingResults.put(id, validationFailure);
+        }
+        run.toolExecutions.put(id, intent);
+        run.toolCalls++;
+        run.event("tool_intent", intent.toolName() + " (" + id + "), key=" + intent.idempotencyKey());
+        checkpoint(run);
+    }
+
+    /** worker 只进行工具调用；写工具异常可能已产生效果，不能作为确定失败交给模型重试。 */
+    private ToolOutcome invoke(AgentRun run, Map<String, Object> call,
+                               Map<String, RuntimeTool> available) {
+        ToolExecution execution = run.toolExecutions.get(callId(call));
+        if (execution.completed()) {
+            return new ToolOutcome(execution.result(), false);
+        }
+        RuntimeTool tool = available.get(execution.toolName());
         if (tool == null) {
-            return "工具执行失败: 工具未注册: " + name;
+            return new ToolOutcome("工具执行失败: 工具未注册: " + execution.toolName(), false);
         }
         try {
-            Map<String, Object> args = callArgs(call);
-            String out = tool.execute(args, new ToolContext(run.id, run.kbId));
-            return out == null ? "" : out;
+            String out = tool.execute(callArgs(call), new ToolContext(run.id, run.kbId, execution.idempotencyKey()));
+            return new ToolOutcome(out == null ? "" : out, false);
         } catch (Exception e) {
-            log.warn("[runtime] 工具 {} 执行失败: {}", name, e.getMessage());
-            return "工具执行失败: " + rootMessage(e);
+            log.warn("[runtime] 工具 {} 执行异常: {}", execution.toolName(), e.getMessage());
+            return new ToolOutcome("工具执行失败: " + rootMessage(e), execution.sideEffect());
+        }
+    }
+
+    private void acceptOutcome(AgentRun run, Map<String, Object> call, ToolOutcome outcome) {
+        String id = callId(call);
+        ToolExecution previous = run.toolExecutions.get(id);
+        String oldResult = run.pendingResults.get(id);
+        run.toolExecutions.put(id, outcome.unknown() ? previous.unknown() : previous.confirmed(outcome.result()));
+        if (outcome.unknown()) {
+            run.pendingResults.remove(id);
+            run.transition(RunState.NEEDS_RECONCILE);
+            run.event("reconcile_required", previous.toolName() + " (" + id + "): " + outcome.result());
+        } else {
+            run.pendingResults.put(id, outcome.result());
+            run.event("tool_result_recorded", previous.toolName() + " (" + id + ")");
+        }
+        try {
+            checkpoint(run);
+        } catch (CheckpointFailure e) {
+            // 磁盘可能仍只有 INTENT；本进程也不能把未确认落盘的结果当成恢复凭证。
+            run.toolExecutions.put(id, previous);
+            if (oldResult == null) {
+                run.pendingResults.remove(id);
+            } else {
+                run.pendingResults.put(id, oldResult);
+            }
+            run.transition(previous.sideEffect() ? RunState.NEEDS_RECONCILE : RunState.INTERRUPTED);
+            throw e;
+        }
+    }
+
+    /** 先核实旧批次，补齐协议后才能进入下一次模型请求；只读工具可重放，写工具只查询。 */
+    private boolean restoreBatch(AgentRun run, Map<String, RuntimeTool> available) {
+        List<Map<String, Object>> calls = unresolvedCalls(run);
+        for (Map<String, Object> call : calls) {
+            String id = callId(call);
+            ToolExecution execution = run.toolExecutions.get(id);
+            if (execution != null && execution.completed()) {
+                run.pendingResults.put(id, execution.result());
+                run.pendingApprovals.remove(id);
+                continue;
+            }
+            if (run.pendingResults.containsKey(id) || run.pendingApprovals.contains(id)) {
+                continue; // 已拒绝结果或尚未批准的调用不能被恢复覆盖。
+            }
+            RuntimeTool tool = available.get(callName(call));
+            if (execution != null && !execution.sideEffect()
+                    && tool != null && tools.needsApproval(tool.spec())) {
+                // 恢复不继承旧的宽松策略：工具来源或审批配置升级后必须重新授权。
+                run.pendingApprovals.add(id);
+                run.event("approval_required", execution.toolName() + " (" + id + "): 当前策略要求审批");
+                continue;
+            }
+            boolean write = execution != null ? execution.sideEffect()
+                    : tool == null || tools.needsApproval(tool.spec());
+            if (write) {
+                if (execution == null) {
+                    // 兼容旧快照：缺少意图不代表旧进程没有写入，按未知处理。
+                    ToolContext ctx = ToolContext.forCall(run.id, run.kbId, id);
+                    execution = new ToolExecution(id, callName(call), callArgs(call),
+                            ctx.idempotencyKey(), true, ToolExecution.UNKNOWN, null);
+                    run.toolExecutions.put(id, execution);
+                }
+                Optional<String> recovered = Optional.empty();
+                if (tool != null) {
+                    try {
+                        recovered = tool.recoverResult(execution.arguments(),
+                                new ToolContext(run.id, run.kbId, execution.idempotencyKey()));
+                    } catch (Exception e) {
+                        run.event("reconcile_lookup_failed", execution.toolName() + ": " + rootMessage(e));
+                    }
+                }
+                if (recovered.isPresent()) {
+                    acceptOutcome(run, call, new ToolOutcome(recovered.get(), false));
+                    run.event("tool_result_recovered", execution.toolName() + " (" + id + ")");
+                } else {
+                    run.toolExecutions.put(id, execution.unknown());
+                }
+            } else {
+                prepareIntent(run, call, available);
+                acceptOutcome(run, call, invoke(run, call, available));
+            }
+        }
+        if (hasUncertainWrites(run)) {
+            run.transition(RunState.NEEDS_RECONCILE);
+            run.event("reconcile_required", "无法确认写调用结果，等待人工核实");
+            checkpoint(run);
+            return false;
+        }
+        if (!run.pendingApprovals.isEmpty()) {
+            run.transition(RunState.WAITING_APPROVAL);
+            checkpoint(run);
+            return false;
+        }
+        materializeBatch(run);
+        checkpoint(run);
+        return true;
+    }
+
+    private static boolean hasUncertainWrites(AgentRun run) {
+        return run.toolExecutions.values().stream().anyMatch(e -> e.sideEffect() && !e.completed());
+    }
+
+    private void validateCallIds(AgentRun run, List<Map<String, Object>> calls) {
+        Set<String> previousIds = new HashSet<>(run.toolExecutions.keySet());
+        for (Map<String, Object> message : run.messages) {
+            for (Map<String, Object> previous : toolCallsOf(message)) {
+                previousIds.add(callId(previous));
+            }
+        }
+        Set<String> ids = new HashSet<>();
+        for (Map<String, Object> call : calls) {
+            String id = callId(call);
+            if (id.isBlank() || !ids.add(id) || previousIds.contains(id)) {
+                throw new IllegalArgumentException("工具调用 ID 为空或在运行中重复: " + id);
+            }
+        }
+    }
+
+    /** 不再用 FAILED 覆盖可能已提交的意图/结果；调用方必须停止驱动并显式核查。 */
+    private void checkpoint(AgentRun run) {
+        try {
+            store.save(run);
+        } catch (RuntimeException e) {
+            run.error = "检查点保存失败: " + rootMessage(e);
+            run.transition(hasUncertainWrites(run) ? RunState.NEEDS_RECONCILE : RunState.INTERRUPTED);
+            throw new CheckpointFailure(e);
+        }
+    }
+
+    private static final class CheckpointFailure extends IllegalStateException {
+        CheckpointFailure(Throwable cause) {
+            super("检查点保存失败，运行已暂停", cause);
         }
     }
 
@@ -510,7 +745,7 @@ public class AgentRuntime {
         run.skipRemainingSteps();
         run.transition(RunState.EXPIRED);
         run.event("run_expired", reason);
-        store.save(run);
+        checkpoint(run);
     }
 
     private String exhausted(AgentRun run) {
@@ -575,11 +810,12 @@ public class AgentRuntime {
 
     /** 审批全部完成后，按原调用顺序把整批 tool 消息一次性回填。 */
     private void materializeBatch(AgentRun run) {
-        for (Map<String, Object> call : unresolvedCalls(run)) {
+        List<Map<String, Object>> calls = unresolvedCalls(run);
+        if (calls.stream().anyMatch(call -> !run.pendingResults.containsKey(callId(call)))) {
+            throw new IllegalStateException("工具批次结果尚未完整，禁止回填半批消息");
+        }
+        for (Map<String, Object> call : calls) {
             String result = run.pendingResults.get(callId(call));
-            if (result == null) {
-                continue;
-            }
             run.messages.add(toolMessage(call, result));
             run.markStepDone(callName(call));
             run.event("tool_result", callName(call) + " -> " + preview(result));

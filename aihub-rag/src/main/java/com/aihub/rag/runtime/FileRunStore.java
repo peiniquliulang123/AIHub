@@ -59,6 +59,8 @@ public class FileRunStore implements RunStore {
                 try {
                     AgentRun run = mapper.readValue(Files.readString(file), AgentRun.class);
                     if (run.id != null) {
+                        run.toolExecutions = run.toolExecutions == null ? new ConcurrentHashMap<>()
+                                : new ConcurrentHashMap<>(run.toolExecutions);
                         runs.put(run.id, run);
                     }
                 } catch (Exception e) {
@@ -135,7 +137,8 @@ public class FileRunStore implements RunStore {
         return runs.values().stream()
                 .filter(r -> {
                     RunState s = r.stateEnum();
-                    return s == RunState.QUEUED || s == RunState.PLANNING || s == RunState.ACTING;
+                    // 部分审批可能已执行写操作，不能把 WAITING_APPROVAL 排除在意图核查之外。
+                    return !s.terminal();
                 })
                 .toList();
     }

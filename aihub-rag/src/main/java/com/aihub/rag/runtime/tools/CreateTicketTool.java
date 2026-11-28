@@ -2,6 +2,7 @@ package com.aihub.rag.runtime.tools;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import com.aihub.rag.runtime.RuntimeTool;
@@ -17,8 +18,8 @@ import org.springframework.stereotype.Component;
  * 创建工单：本项目的第一个<b>写工具</b>（sideEffect=true）。
  *
  * <p>它把 Agent 从「只会读」变成「能改状态」，也因此必须回答三个问题：
- * 谁来批准、重复执行怎么办、失败怎么补偿。当前只实现了第一个（运行时审批），
- * 后两个依赖业务幂等键，尚未实现 —— 这一点在文档里要写清楚，不要含糊过去。
+ * 谁来批准、重复执行怎么办、失败怎么补偿。审批由运行时统一负责；本工具以业务幂等键
+ * 去重，并提供只读结果查询；补偿尚未实现。内存工单记录丢失时不猜测执行是否成功。
  */
 @Component
 public class CreateTicketTool implements RuntimeTool {
@@ -47,6 +48,26 @@ public class CreateTicketTool implements RuntimeTool {
 
     @Override
     public String execute(Map<String, Object> args, ToolContext ctx) {
+        Parameters parameters = parameters(args);
+        Map<String, Object> ticket = tickets.create(parameters.title(), parameters.detail(),
+                parameters.severity(), ctx == null ? null : ctx.idempotencyKey());
+        return format(ticket);
+    }
+
+    @Override
+    public Optional<String> recoverResult(Map<String, Object> args, ToolContext ctx) {
+        String key = ctx == null ? null : ctx.idempotencyKey();
+        if (key == null || key.isBlank()) {
+            return Optional.empty();
+        }
+        Parameters parameters = parameters(args);
+        return tickets.findByIdempotencyKey(key, parameters.title(), parameters.detail(), parameters.severity())
+                .map(CreateTicketTool::format);
+    }
+
+    private record Parameters(String title, String detail, String severity) { }
+
+    private static Parameters parameters(Map<String, Object> args) {
         String title = str(args.get("title"));
         if (title.isBlank()) {
             throw new IllegalArgumentException("title 不能为空");
@@ -58,7 +79,10 @@ public class CreateTicketTool implements RuntimeTool {
         if (!SEVERITIES.contains(severity)) {
             throw new IllegalArgumentException("severity 只能是 low / medium / high");
         }
-        Map<String, Object> ticket = tickets.create(title, str(args.get("detail")), severity);
+        return new Parameters(title, str(args.get("detail")), severity);
+    }
+
+    private static String format(Map<String, Object> ticket) {
         return "工单已创建: id=" + ticket.get("id") + ", title=" + ticket.get("title")
                 + ", severity=" + ticket.get("severity") + ", status=OPEN";
     }

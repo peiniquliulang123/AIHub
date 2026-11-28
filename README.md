@@ -43,7 +43,7 @@
 | 入库流水线 | ✅ 进程内异步状态机 | Kafka 独立 worker |
 | 前端管理台 | ✅ 随 RAG jar 提供的静态单页，已浏览器验收 | Vue Flow 可视化画布为后续扩展 |
 | 语义缓存 | ✅ 有界内存，精确/语义命中、资料版本失效与统计 | 多实例共享缓存可替换 SemanticCache 实现 |
-| Agent Runtime | ✅ 状态机/检查点落盘/崩溃恢复/预算/审批/并行工具，磁盘快照为文件 JSON | 运行记录切 MySQL + 多实例租约，避免同一 run 被重复接管 |
+| Agent Runtime | ✅ 状态机/检查点/预算/审批/并行工具；M1 首批增加幂等键、意图/结果记录、未知写入核实，磁盘快照为文件 JSON | 运行记录切 MySQL + 多实例租约，避免同一 run 被重复接管 |
 | 部署 | ✅ 双服务 Dockerfile / Compose，健康检查与本机端口绑定 | 持久化数据库与独立中间件部署 |
 
 详细设计见 [docs/design/总体设计.md](docs/design/总体设计.md)；样例知识库文档见 [docs/sample/运维知识样例.md](docs/sample/运维知识样例.md)。
@@ -61,7 +61,7 @@ docker compose ps
 
 Windows PowerShell 可用 `Copy-Item .env.example .env` 复制配置。打开 [管理台](http://localhost:18081/)，在顶部输入 `.env` 的 `AIHUB_API_KEY`（示例值 `sk-aihub-local-dev`），再创建知识库并上传文档。没有百炼 Key 时仍可启动页面、创建知识库和运行基础工作流，向量化及模型功能需要有效 Key。
 
-Compose 默认只向本机暴露 18080/18081；`docker compose down` 停止服务。镜像构建使用 `docker/maven-settings.xml` 的阿里云 Maven 镜像，两个应用共享构建与依赖缓存。**当前业务存储为内存，容器或 Java 服务重启会丢失知识库、索引、会话和运行记录**；命名卷仅保留网关用量日志。MySQL/Milvus/ES 等属于持久化部署升级，不能将当前恢复功能解释为跨重启恢复。
+Compose 默认只向本机暴露 18080/18081；`docker compose down` 停止服务。镜像构建使用 `docker/maven-settings.xml` 的阿里云 Maven 镜像，两个应用共享构建与依赖缓存。**知识库、索引和旧 Agent 会话仍在内存，重启会丢失；新 Runtime 运行记录使用文件快照，恢复取决于数据目录是否保留**；命名卷仅保留网关用量日志。工作流恢复仍仅限进程内；Runtime 可在快照目录保留时恢复，不含跨实例运行接管。
 
 本地开发前置：JDK 17+、Maven 3.9+；模型功能需要百炼 API Key。
 
@@ -95,7 +95,7 @@ Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Bo
 
 ## 工作流、Agent 与缓存验收
 
-`mvn -B -ntp verify` 当前共 **92 项测试**（网关 4 + RAG 88），无需模型 Key。HTTP 集成使用实际入库/索引/调度/MCP/运行时接口，本地模型协议桩提供确定性响应；不据此声称真实模型质量或生产吞吐。
+`mvn -B -ntp verify` 当前共 **119 项测试**（网关 4 + RAG 115），无需模型 Key。HTTP 集成使用实际入库/索引/调度/MCP/运行时接口，本地模型协议桩提供确定性响应；不据此声称真实模型质量或生产吞吐。
 
 以下脚本针对已启动的服务；未传 KbId 时，工作流/Agent 脚本自行上传样例。真实模型会产生 API 调用。PowerShell 7 使用 `pwsh -NoProfile -File`，Windows PS 5.1 使用 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
 
@@ -153,12 +153,30 @@ Invoke-WebRequest "http://localhost:18081/v1/runtime/runs/$($run.id)/events?afte
 预算是**有界超出**：收尾调用多花 1 次模型调用，一批并行工具可能一次超出批次大小。
 
 **写工具审批**：`sideEffect=true` 或出现在 `approval-tools` 名单里的工具，执行前整批挂起
-（避免「批里一半已产生副作用」）。批准/拒绝都会以工具结果回填，拒绝时模型应改路而不是重试。
+（工具尚不执行）。每次批准只执行对应调用，后续拒绝不回滚之前已批准的写入；批准/拒绝都会以工具结果回填，拒绝时模型应改路而不是重试。
 审批全部完成后，整批 tool 消息**按模型给出的调用顺序**一次性回填，保证 `tool_call_id` 配对。
 
-**崩溃恢复**：启动时把非终态运行标记为 `INTERRUPTED` 并留事件，**不自动重跑**（节点可能有副作用），
-由 `POST /runs/{id}/resume` 从最后一个检查点继续。检查点是文件快照（原子替换），不是 WAL：
-最坏情况丢掉最后一个未完成步骤，不提供跨崩溃的事件不丢保证。
+**崩溃恢复**：启动时核查所有非终态，包括部分审批：纯待审批批次继续等待，存在写意图但没有确认结果的运行进入 **NEEDS_RECONCILE**，其他中断进入 INTERRUPTED。启动不自动重跑；显式 resume 会先恢复旧批次，完整配对后才继续请求模型。
+
+### M1 首批：写调用幂等与未知结果核实
+
+- 幂等键由运行时根据 runId + toolCallId 生成 SHA-256，经过 ToolContext 传入，不使用模型提供的键；空/重复调用 ID 在执行前拒绝。
+- 写工具执行前先保存 tool_intent 与参数、审批决定；结果确认后保存 tool_result_recorded，再按原调用顺序整批回填。意图与结果仍在运行快照中，不是独立 WAL，也没有新增 fsync 或多实例租约。
+- 写后异常或保存结果失败不能当作“确定未执行”。resume 只调用工具的只读 recoverResult；查不到就继续等待核实，不静默重放。查询可见 uncertainCalls（调用 ID、工具、参数与幂等键）。
+- 人工核实通过 POST /v1/runtime/runs/{id}/reconcile 提交 toolCallId 和 result；相同结果重复提交幂等，不允许覆盖已确认结果。核实全部完成后显式 resume；若仍有未批准调用，会继续等待审批。审批策略变严时也重新走审批。
+- 已取消的运行仍可补录未知写入的核实事实，状态保持 CANCELLED，不恢复模型或写工具。记录人工结果不代表系统自动验证了外部事实，调用者应先在业务系统核查。
+- 内置 TicketStore 目前仍是内存实现：有键的创建原子去重，同键不同参数拒绝。完整进程重启丢失业务记录时，无法确认的意图需要人工核实；这不是跨系统 exactly-once。
+
+~~~powershell
+# 先查询 uncertainCalls，并到业务系统核查实际结果，再记录已核实事实
+Invoke-RestMethod -Method Post "http://localhost:18081/v1/runtime/runs/$($run.id)/reconcile" -Headers $h `
+  -ContentType 'application/json; charset=utf-8' `
+  -Body (@{toolCallId='call_1'; result='已核实：业务记录 T-1 存在'}|ConvertTo-Json)
+# 核实不会自动执行后续步骤；显式继续
+Invoke-RestMethod -Method Post "http://localhost:18081/v1/runtime/runs/$($run.id)/resume" -Headers $h
+~~~
+
+本批不含步骤级重试与补偿登记，M1 整体仍在进行中。Runtime 快照默认位于容器文件系统，现有 Compose 未挂载运行数据卷；重建容器不会保留这些文件，需要自行配置持久卷后再声称跨容器恢复。
 
 设计细节与已知限制见 [docs/design/运行时设计.md](docs/design/运行时设计.md)。
 

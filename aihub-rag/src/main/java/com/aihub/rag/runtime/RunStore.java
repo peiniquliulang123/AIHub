@@ -22,6 +22,6 @@ public interface RunStore {
     /** 全部运行，按开始时间倒序。 */
     List<AgentRun> list();
 
-    /** 启动扫描：非终态且非「等待审批」的运行，说明上次进程死在半路。 */
+    /** 启动核查所有非终态；运行时区分纯待审批、待核实与可安全恢复的检查点。 */
     List<AgentRun> findUnfinished();
 }

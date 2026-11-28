@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
@@ -17,8 +18,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
  *       避免持久化层依赖 ObjectMapper 的 JavaTime 模块配置。</li>
  *   <li><b>字段公开</b>：这是随快照落盘的聚合根，刻意不做 getter/setter 样板；
  *       业务约束（状态转换、预算、审批）由 {@link AgentRuntime} 集中校验，不散落在 setter 里。</li>
- *   <li><b>协议完整</b>：messages 里始终是「assistant(tool_calls) + 对应 tool 结果」的完整配对，
- *       审批挂起时也不会把半批结果写进去。</li>
+ *   <li><b>协议完整</b>：向模型提交前必须有完整调用/结果配对；
+ *       待审批和待核实时可保留未完成批次，但不回填半批 tool 消息。</li>
  * </ul>
  */
 public class AgentRun {
@@ -42,6 +43,9 @@ public class AgentRun {
 
     /** 已批准并执行、但尚未按原序回填的批内结果：toolCallId -> 结果文本。 */
     public Map<String, String> pendingResults = new LinkedHashMap<>();
+
+    /** 按调用 ID 保留执行意图与已确认结果；不能用模型最终答案代替外部写入凭证。 */
+    public Map<String, ToolExecution> toolExecutions = new ConcurrentHashMap<>();
 
     public int modelCalls;
     public int toolCalls;
