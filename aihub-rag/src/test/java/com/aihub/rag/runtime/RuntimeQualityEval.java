@@ -230,7 +230,8 @@ class RuntimeQualityEval {
         RecordingModel recording = new RecordingModel(new GatewayChatModel(
                 new GatewayChatClient(properties, JSON)));
         AgentRuntime runtime = new AgentRuntime(new FileRunStore(JSON, snapshots.resolve(id).toString()),
-                recording, registry, settings, properties, JSON);
+                recording, registry, settings, properties, JSON,
+                com.aihub.rag.support.TestMemory.empty(), com.aihub.rag.support.TestMemory.contexts(JSON));
         long started = System.nanoTime();
         AgentRun run = null;
         boolean timedOut = false;

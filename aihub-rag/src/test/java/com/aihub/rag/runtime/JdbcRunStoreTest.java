@@ -156,7 +156,7 @@ class JdbcRunStoreTest {
         JdbcRunStore imported = store(jdbc);
         AgentRun run = imported.get(old.id);
         assertEquals(List.of("c1"), run.pendingApprovals);
-        run.answer = "MySQL 中的新结果";
+        run.answer = "PostgreSQL 中的新结果";
         run.transition(RunState.SUCCEEDED);
         imported.save(run);
         Path file = Path.of(legacyDirectory()).resolve(old.id + ".json");
@@ -165,7 +165,7 @@ class JdbcRunStoreTest {
 
         JdbcRunStore again = store(jdbc);
         assertEquals(1, again.list().size());
-        assertEquals("MySQL 中的新结果", again.get(old.id).answer);
+        assertEquals("PostgreSQL 中的新结果", again.get(old.id).answer);
         assertEquals(RunState.SUCCEEDED, again.get(old.id).stateEnum());
         assertTrue(Files.exists(file));
     }
@@ -221,7 +221,8 @@ class JdbcRunStoreTest {
     private AgentRuntime runtime(RunStore store, ChatModel model, RuntimeTool... available) {
         AgentRuntime runtime = new AgentRuntime(store, model,
                 new ToolRegistry(List.of(available), List.of(), settings), settings,
-                new RagProperties(null, null, null, null, null), mapper);
+                new RagProperties(null, null, null, null, null), mapper,
+                com.aihub.rag.support.TestMemory.empty(), com.aihub.rag.support.TestMemory.contexts(mapper));
         runtimes.add(runtime);
         return runtime;
     }

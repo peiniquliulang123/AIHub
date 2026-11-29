@@ -11,16 +11,19 @@ spring:
   application:
     name: aihub-rag
   datasource:
-    url: ${AIHUB_MYSQL_URL:jdbc:mysql://localhost:13306/aihub?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC}
-    username: ${AIHUB_MYSQL_USER:aihub}
-    password: ${AIHUB_MYSQL_PASSWORD:aihub-local-dev}
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${AIHUB_POSTGRES_URL:jdbc:postgresql://localhost:15432/aihub}
+    username: ${AIHUB_POSTGRES_USER:aihub}
+    password: ${AIHUB_POSTGRES_PASSWORD:aihub-local-dev}
+    driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10
   sql:
     init:
       mode: always
       encoding: UTF-8
+      schema-locations:
+        - classpath:schema.sql
+        - classpath:memory-schema.sql
   servlet:
     multipart:
       max-file-size: 20MB
@@ -33,9 +36,22 @@ management:
         include: health,info
 
 aihub:
+  memory:
+    # 模型投影的保守输入估算与输出预留；原始会话不因这些预算被裁剪。
+    context-window-tokens: 32768
+    output-reserve-tokens: 4096
+    tool-result-max-chars: 4000
+    recent-turns: 6
+    max-facts: 200
+    recall-top-k: 4
+    recall-min-similarity: 0.65
+    maintenance-input-tokens: 6000
+    summary-tokens: 1200
+    timeout-seconds: 20
+    max-facts-per-maintenance: 8
   storage:
     index-dir: ${AIHUB_INDEX_DIR:./data/lucene}
-  # Runtime checkpoints now live in MySQL; this directory only imports older JSON snapshots.
+  # Runtime checkpoints live in PostgreSQL; this directory only imports older JSON snapshots.
   runtime:
     store-dir: ${AIHUB_RUNTIME_STORE_DIR:./data/runtime}
     max-model-calls: 8

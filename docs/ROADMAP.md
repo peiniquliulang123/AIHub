@@ -1,7 +1,8 @@
 # AIHub 开发进度与路线图（W10+ 交接文档）
 
 > 用途：交接给 AI 编码助手（Codex）或其他开发者继续开发。
-> 基线：2026-11-28，`main` 分支，W1–W9 已完成，**92 项测试全绿**（网关 4 + RAG 88）。
+> 当前更新：2026-11-29，业务与执行存储改为 PostgreSQL，两个 Agent 入口共享完整会话、滚动摘要、长期事实与有界上下文。
+> 历史基线：2026-11-28，W1–W9 完成时 **92 项测试全绿**（网关 4 + RAG 88）；下文 119 项也属于 M1 首批的历史快照，当前测试数量与结果以本次实际运行输出为准。
 > 定位：个人开源项目，目标是 **Java 生态里一个"像样的 Agent 运行时"**，用于秋招补录 / 春招投递。
 >
 > 阅读顺序：第 1–3 节了解现状与不可回退的约定 → 第 4 节看行业难题映射 → 第 5 节领任务 →
@@ -14,7 +15,7 @@
 ### 1.1 一句话
 
 `模型网关 → RAG 知识库 → DAG 工作流 → Function Calling Agent → 可持久化 Agent Runtime`，
-全部 Java 17 + Spring Boot 3 自研，双服务 Docker Compose 部署，附带可复现的检索评测体系。
+全部 Java 17 + Spring Boot 3 自研，双应用服务与 PostgreSQL 通过 Docker Compose 部署，附带检索评测、会话记忆与恢复机制。
 
 ### 1.2 完成度
 
@@ -23,14 +24,16 @@
 | W1–W2 | 模型网关：OpenAI 兼容入站、SSE 透传、令牌桶限流、Resilience4j 供应商熔断、429 退避、用量异步计量 | ✅ | `TokenBucketTest` 3 项 + 脚本冒烟 |
 | W3–W4 | 知识库：Tika 解析 → 结构化切片 → 向量化 → 向量库 + Lucene BM25 → RRF → Rerank → 引用溯源 | ✅ | `ChunkerTest` / `InMemoryVectorStoreTest` / `RrfMergerTest` / `RagRetrievalTest` |
 | W5 | 评测：LLM 合成 QA + golden chunk + recall@5/MRR@10 + 四模式消融 + LLM-as-judge | ✅（真实质量待测） | `EvalMetricsTest` / `EvalServiceTest` / `EvalHttpIntegrationTest` |
-| W6 | 工作流：自研 DSL、Kahn 判环、前沿调度、条件分支、重试/超时、进程内恢复、SSE 重放 | ✅ | `WorkflowEngineTest` 12 项 + `WorkflowHttpIntegrationTest` 3 项 |
-| W7 | Agent：Function Calling 循环、轮次边界裁剪、工具错误回填、轮次收尾、MCP HTTP 双端 | ✅ | `AgentServiceTest` / `ConversationStoreTest` / `McpServerControllerTest` / `AgentHttpIntegrationTest` |
+| W6 | 工作流：自研 DSL、Kahn 判环、前沿调度、条件分支、重试/超时、检查点与显式恢复、SSE 重放 | ✅ | `WorkflowEngineTest` / `WorkflowHttpIntegrationTest` / `WorkflowPersistenceTest` |
+| W7 | Agent：Function Calling 循环、工具错误回填、轮次收尾、MCP HTTP 双端；记忆由共享模块接管 | ✅ | `AgentServiceTest` / `McpServerControllerTest` / `AgentHttpIntegrationTest` |
 | W8 | 语义缓存：精确命中 → 语义命中、TTL/LRU、资料版本隔离、完整流才回填 | ✅ | `InMemorySemanticCacheTest` / `RagCacheTest` / `GatewayStreamTest` |
-| **W9** | **Agent Runtime：状态机、检查点/崩溃恢复、显式计划、四维预算、写工具审批、并行工具、运行 API** | ✅ | `AgentRuntimeTest` 13 + `RunStoreRecoveryTest` 4 + `ToolRegistryTest` 4 + `CalculatorToolTest` 4 + `RuntimeHttpIntegrationTest` 2 |
+| **W9** | **Agent Runtime：状态机、检查点/崩溃恢复、显式计划、四维预算、写工具审批、并行工具、运行 API** | ✅ | `AgentRuntimeTest` / `RunStoreRecoveryTest` / `ToolRegistryTest` / `RuntimeHttpIntegrationTest` |
+| 持久化改造 | PostgreSQL 保存业务资料、JSON 向量、工单幂等凭证、运行/工作流/评测；Lucene 使用磁盘派生索引 | 已实现 | `JdbcRagStoreTest` / `JdbcRunStoreTest` / `PersistenceRestartHttpTest` |
+| **M2 首批** | **两个入口共用追加原文、滚动摘要水位、带证据的长期事实、语义召回与上下文投影** | 已实现首批，M2 整体未完成 | `ConversationMemoryTest` / `ConversationMemoryControllerTest` / `ContextAssemblerTest` |
 
-### 1.3 M1 首批交接（2026-11-28）
+### 1.3 M1 首批交接（历史：2026-11-28）
 
-当前验证：mvn verify 共 **119 项全绿**（gateway 4 + rag 115）；M1 新增 27 项（幂等故障窗口 13 + 工单去重 8 + HTTP 核实 6），没有调用真实模型。
+该次验证：mvn verify 共 **119 项全绿**（gateway 4 + rag 115）；M1 首批新增 27 项（幂等故障窗口 13 + 工单去重 8 + HTTP 核实 6），没有调用真实模型。这些数量不代表当前 PostgreSQL 与记忆版本的测试总数。
 
 本轮只交付可靠性的第一个可验收切片；M1 整体未完成。
 
@@ -43,22 +46,33 @@
 | 部分审批重启、策略升级 | 已实现 | 未批准调用仍需审批；旧只读调用不能绕过新审批要求 |
 | 步骤级重试、补偿声明/手动触发 | 未实现 | M1 下一批，不能写成已完成 |
 
-意图记录随 FileRunStore 快照提交，不是独立追加 WAL。TicketStore 的幂等凭证仍是内存；进程重启后查不到业务结果，默认继续 UNKNOWN，由人工核实，绝不因“查不到”推断未执行。旧执行入口 /v1/agent/chat 没有复制新功能。
+当前意图记录随 `JdbcRunStore → JdbcRecordStore` 的 PostgreSQL 快照提交，不是独立追加事件日志；`FileRunStore` 保留为旧机制测试实现，旧文件导入由 `JdbcRunStore` 负责。`TicketStore` 已将工单和幂等键在同一 SQL 行持久化，重启后可只读查询已确认结果；意图、业务写入和结果检查点仍分开提交，未知窗口仍存在。外部工具缺少查询能力或查不到凭证时继续 UNKNOWN，由人工核实，不能据此推断未执行。
 
-### 1.4 环境与验证命令
+### 1.4 PostgreSQL 与记忆改造的当前边界
+
+- `ConversationMemory` 是两个 Agent 入口唯一的会话记忆所有者。按 `kbId + conversationId` 隔离，完整轮次按唯一 turnId 幂等追加，不再覆盖整份会话；滚动摘要有处理水位，长期事实带用户原文证据、来源和向量模型指纹。
+- `ContextAssembler` 只压缩发给模型的副本，计入工具 schema、系统提示和输出预留，保留工具调用与结果配对。单次输入采用 UTF-8 字节保守估算；Runtime 的累计任务预算仍是字符数 / 4 估算，二者都不是供应商实际账单。
+- Runtime 把提交时的 `memoryContext` 快照存入检查点；先提交成功/有答案 EXPIRED 的终态，再按 runId 归档。启动补齐已提交终态的原文，不重放工具、不自动调用模型维护。维护失败保留答案、原文和待处理水位。
+- PostgreSQL 中的知识库向量和长期记忆向量均为 JSON 文本，Java 进行精确余弦计算；没有 pgvector 或 ANN。Lucene 索引可由 READY 切片重建。
+- 当前没有分布式运行租约、userId 跨会话记忆、TTL、精确 tokenizer 或记忆质量收益量测。删除长期事实不删除原始聊天，也不撤回已提交运行的记忆快照。
+
+设计与部署：[持久化存储](design/持久化存储.md)、[记忆与上下文](design/记忆与上下文设计.md)。
+
+### 1.5 环境与验证命令
 
 ```powershell
-# 前置：JDK 17、Maven 3.9+（本机 JAVA_HOME=D:\jdk17，注意 PATH 里的 java 可能是 1.8）
-mvn -B -ntp test                     # 全量 119 项，不需要模型 Key
-mvn -B -ntp -pl aihub-rag test       # 只跑 RAG 模块（115 项），日常开发用这个
+# 前置：JDK 17、Maven 3.9+；先确认 java -version / mvn -version。
+mvn -B -ntp test                     # 全量机制回归，不需要真实模型 Key
+mvn -B -ntp -pl aihub-rag test       # 只跑 RAG 模块
+mvn -B -ntp -pl aihub-rag -Dtest=ConversationMemoryTest,ConversationMemoryControllerTest,ContextAssemblerTest test
 
 # 已知环境问题（与代码无关）：
-#   mvn verify 的 spring-boot:repackage 会因 target/*.jar 被占用而失败（Windows 文件锁），
+#   Windows 上 spring-boot:repackage 可能因 target/*.jar 被占用而失败（文件锁），
 #   用 mvn test 做回归即可；发布打包前先关闭占用该 jar 的进程。
 ```
 
 模型调用在测试中被**本地 HTTP 协议桩**或**脚本化 ChatModel** 替代，因此测试证明的是
-机制与接口契约，**不是模型质量**。任何文档都不得把桩的行为写成真实效果。
+机制与接口契约，**不是模型质量**。默认 JDBC 测试采用 H2 PostgreSQL 兼容模式；实际 PostgreSQL 方言、部署及重启必须走真实数据库路径验收。任何文档都不得把桩的行为写成真实效果，历史真实模型结果也不能当作当前版本重测。
 
 ---
 
@@ -77,25 +91,25 @@ RAG 服务内按包划分，**不按"层"划分**（controller/service/dao 那�
 |---|---|---|
 | `com.aihub.rag.api` | HTTP 边界 | `KbController`、`AgentController`、`WorkflowController`、`EvalController`、`CacheController` |
 | `com.aihub.rag.ingest` | 入库流水线 | `IngestionService`（异步状态机）、`DocumentParser`（Tika）、`Chunker` |
-| `com.aihub.rag.search` | 召回与融合 | `InMemoryVectorStore`、`KeywordSearcher`（Lucene+SmartCN）、`RrfMerger` |
+| `com.aihub.rag.search` | 召回与融合 | `JdbcVectorStore`（JSON 向量 + Java 余弦）、`KeywordSearcher`（磁盘 Lucene+SmartCN）、`RrfMerger` |
 | `com.aihub.rag.chat` | 问答编排 | `RagChatService`（retrieve/answer/streamAnswer/searchSnippets）、`GatewayChatClient` |
 | `com.aihub.rag.cache` | 语义缓存 | `SemanticCache`、`InMemorySemanticCache` |
 | `com.aihub.rag.eval` | 评测 | `EvalService`、`EvalMetrics`、`EvalStore` |
 | `com.aihub.rag.workflow` | DAG 工作流 | `WorkflowEngine`、`DslParser`、`WorkflowRun`、`NodeExecutor` SPI |
-| `com.aihub.rag.agent` | 同步 Agent | `AgentService`（FC 循环）、`ConversationStore`、`McpClient`、`McpServerController` |
-| **`com.aihub.rag.runtime`** | **Agent Runtime（W9）** | `AgentRuntime`、`AgentRun`、`FileRunStore`、`RuntimeSettings`、`ToolRegistry`、`RuntimeController` |
+| `com.aihub.rag.agent` | 同步 Agent | `AgentService`（FC 循环）、`McpClient`、`McpServerController` |
+| `com.aihub.rag.memory` | 共享会话、长期记忆与上下文 | `ConversationMemory`、`ContextAssembler`、`MemorySettings`、`ConversationMemoryController` |
+| **`com.aihub.rag.runtime`** | **Agent Runtime（W9）** | `AgentRuntime`、`AgentRun`、`JdbcRunStore`、`RuntimeSettings`、`ToolRegistry`、`RuntimeController` |
 | `com.aihub.rag.runtime.tools` | 运行时工具 | `KbSearchTool`、`CalculatorTool`、`CreateTicketTool`、`SearchTicketsTool`、`McpToolSource` |
-| `com.aihub.rag.store` | 内存存储 | `InMemoryRagStore`（元数据 + 向量 + 索引 + revision） |
+| `com.aihub.rag.store` | 业务与聚合持久化 | `JdbcRagStore`（元数据/原资料/revision）、`JdbcRecordStore`（JSON 检查点） |
 
 ### 2.2 两个 Agent 入口，不要混
 
 | 入口 | 特点 | 什么时候用 |
 |---|---|---|
-| `POST /v1/agent/chat` | 同步 FC 循环，返回即结束，无预算/无审批/无恢复 | 演示、单轮问答 |
-| `POST /v1/runtime/runs` | 状态机 + 检查点 + 预算 + 审批 + 可恢复 | **后续所有 Agent 能力都应该长在这里** |
+| `POST /v1/agent/chat` | 同步 FC 循环，轮次上限与有界上下文，无运行级审批/恢复 | 演示与同步会话 |
+| `POST /v1/runtime/runs` | 状态机 + 检查点 + 预算 + 审批 + 可恢复；RunView 返回 conversationId | 需要可观察、可恢复的工具任务 |
 
-**演进方向：W10 之后把 `/v1/agent/chat` 标记为兼容入口，最终由 runtime 取代。**
-不要在两个入口里各实现一份新能力。
+两者共享 `ConversationMemory` 与 `ContextAssembler`，同一知识库的同一 conversationId 可在两个入口继续。共享记忆不把 Runtime 的审批和恢复扩展到旧入口。后续运行生命周期能力继续集中于 Runtime，避免两份执行状态机。
 
 ### 2.3 Runtime 内部结构
 
@@ -110,7 +124,9 @@ RuntimeController
 AgentRuntime（状态机驱动，每 run 一把 ReentrantLock）
   ├── ChatModel              模型抽象（生产 GatewayChatModel；测试 Scripted）
   ├── ToolRegistry           工具合并（MCP 来源优先 / 内置兜底）+ 审批策略
-  ├── RunStore → FileRunStore 一 run 一 JSON，tmp + 原子替换
+  ├── RunStore → JdbcRunStore → JdbcRecordStore → PostgreSQL JSON 快照
+  ├── ConversationMemory     完整原文、摘要水位与长期事实
+  ├── ContextAssembler       输入预算与合法工具批次压缩
   └── RuntimeSettings        四维预算 + 并行开关 + 审批名单
 ```
 
@@ -123,7 +139,8 @@ AgentRuntime（状态机驱动，每 run 一把 ReentrantLock）
 | 约定 | 原因 | 违反后的表现 |
 |---|---|---|
 | `assistant(tool_calls)` 与 `tool` 消息必须按 `tool_call_id` 严格配对，且 assistant 原样入栈 | 上游 API 硬约束 | 400 `tool must be a response to tool_calls` |
-| 会话裁剪按**用户轮次边界**，不按消息条数 | 按条数会切出孤儿 tool 消息 | 长会话必崩 |
+| 历史裁剪按**完整用户轮次**，本轮工具压缩按**已闭合批次**；原文不裁剪 | 按条数会切出孤儿 tool 消息 | 长会话出现非法工具协议或失去原始观察 |
+| 记忆是带来源的数据，不能授予工具或审批权限 | 摘要、历史和模型输出都可能过时或包含恶意指令 | 把历史文字误当作当前授权 |
 | 审批按**整批挂起**，审批期间不写任何 tool 消息，全部批完按原序回填 | 半批副作用无法回滚；半批消息破坏协议 | 工单已创建但审批被拒 / 上游 400 |
 | 预算耗尽是 `EXPIRED`，不是 `FAILED`；收尾请求**不带 tools** | 语义区分 + 防止继续调用 | 报告"失败率"失真；收尾后模型还在调工具 |
 | 检查点是**快照非 WAL**，重启只回到最后检查点，且**不自动重跑** | 节点可能有副作用 | 重复下单/重复工单 |
@@ -146,11 +163,11 @@ AgentRuntime（状态机驱动，每 run 一把 ReentrantLock）
 "重试"是 Agent 系统里最危险的动作 —— 重试读操作无害，重试写操作会产生重复业务效果。
 真正的难点是定义**在什么边界上可以安全重放**。
 
-**现状（M1 首批后）**：已有稳定幂等键、调用前意图快照和未知结果核实屏障；resume 不会默认重放未确认的写调用。内存工单记录丢失或外部工具无查询能力时需要人工核实。步骤级重试、补偿登记仍未实现。
+**现状**：已有稳定幂等键、PostgreSQL 调用前意图快照和未知结果核实屏障；工单与幂等凭证已持久化，resume 只读查询业务结果，不会默认重放未确认的写调用。外部工具无查询能力或缺少结果凭证时需要人工核实。步骤级重试、补偿登记与分布式运行租约仍未实现。
 
 **目标设计（M1）**：
 1. **幂等键**：`idempotencyKey = hash(runId + toolCallId)`，随工具调用一起传入 `ToolContext`；
-   写工具在业务侧按 key 去重（内存版 `TicketStore` 用 `Map<key, ticketId>` 即可）。
+   写工具在业务侧按 key 去重（当前 `TicketStore` 以 PostgreSQL 唯一约束实现，同键参数冲突拒绝）。
 2. **执行意图日志（intent log）**：在调用工具**之前**先落盘一条 `tool_intent` 事件，
    调用成功后再落 `tool_result`。恢复时：有 intent 无 result → 标记为"结果未知"，
    默认**不重放**，交给人工（状态 `NEEDS_RECONCILE`）或按幂等键查询真实结果。
@@ -170,27 +187,34 @@ AgentRuntime（状态机驱动，每 run 一把 ReentrantLock）
 
 **为什么难**：上下文窗口有限但 Agent 轨迹无限增长；"截断"会破坏协议（见第 3 节），
 "全塞"会撑爆窗口并让模型注意力涣散（context rot）；摘要会丢事实与引用，需要可验证。
-记忆还分三层：工作记忆（当前 run）、情景记忆（历史 run）、语义记忆（知识库）。
+当前实现把完整会话原文、滚动摘要与长期用户事实分开保存；RAG 知识库仍是独立的资料检索来源。
 
-**现状**：`ConversationStore` 按轮次裁剪（软窗口 14 条）；runtime 每轮全量重发 `messages`；
-token 只是字符数/4 粗估；无摘要、无跨 run 记忆。
+**现状（M2 首批已落地，整体未完成）**：
 
-**目标设计（M2）**：
-1. **精确 token 预算**：接入 tokenizer 估算（不必上真实 BPE，用"中文字符数 + 英文词数×1.3"的分级权重即可，
-   但要**校准**：拿 20 条真实样本对比上游 `usage.prompt_tokens`，误差控制在 ±10% 内并写进文档）。
-2. **工具结果压缩**：`ToolResultCompressor` 三档策略 —— 原样（<2KB）/ 结构化摘要（2–20KB）/ 首尾+编号（>20KB），
-   压缩前保留 `chunkId` 与来源，保证可回溯。
-3. **滚动摘要压缩**：当上下文超过阈值，把**最老的一整轮**替换为一条 `summary` system 消息（带被丢弃的消息 id 列表），
-   而不是丢弃。摘要必须保留：用户目标、已确认事实、已失败尝试、引用编号。
-4. **情景记忆**：run 结束后把 `(question, plan, tools used, answer, outcome)` 写入 `MemoryStore`；
-   新 run 启动时按向量相似度取 top-3 作为"历史经验"注入（**带来源与时间**，可关闭）。
-5. **记忆的作用域**：`kbId + userId(未来) + 时间衰减`；记忆是**提示而非事实**，必须在提示词里标注"历史经验，需验证"。
+| 已实现能力 | 当前机制与边界 |
+|---|---|
+| 完整会话与并发追加 | `conversation_turn` 按 turnId 幂等保存已完成单轮原文；不再把整个会话快照覆盖写回。两个入口共用 `ConversationMemory` |
+| 有界上下文投影 | `ContextAssembler` 计入 system、plan、历史、记忆与 tools，预留输出；工具文本截短、完整旧轮淘汰、本轮整批压缩，原文不改 |
+| 滚动摘要 | 每次维护至多一个模型调用，结合旧摘要与待处理轮次的用户问题、最终答案；`summary_through` 是处理水位，失败保留 pending/error |
+| 长期事实与召回 | 自动事实校验用户原文证据及来源；同 key 的更新按来源水位合并。JSON 向量 + 模型指纹，Java 余弦 top-k，词面召回降级，默认最多 200 个有效事实 |
+| 记忆管理 | 查询状态、分页原文、查看/增改/删除事实、显式重试维护；删除水位阻止迟到旧结果复活事实 |
+| Runtime 接入与恢复 | 提交时持久化 `memoryContext`，恢复使用原背景；终态提交后归档，启动幂等补齐已完成原文，不重放工具、不自动调模型维护 |
 
-**验收**：
-- `TokenBudgetTest.estimateWithinTenPercentOfUpstreamUsage`：用固定样本对比桩返回的 usage。
-- `ContextCompactionTest.oldestRoundIsSummarizedNotDropped`：断言摘要消息存在、被丢弃消息 id 可查、协议仍完整。
-- `ToolResultCompressorTest.largeResultKeepsHeadTailAndSourceIds`。
-- `EpisodicMemoryTest.similarPastRunIsInjectedWithSource`。
+单次输入是 UTF-8 字节保守估算；累计任务预算仍按字符数 / 4。默认最近 6 轮、召回 4 条事实，作用域为 `kbId + conversationId`。摘要和事实作为待核对的数据注入，不能代替工具/审批授权，也不能把数据库中存在某条记忆当作模型一定会用对它。
+
+**现有验证入口**：
+
+- `ConversationMemoryTest`：原文持久化、并发追加、用户证据过滤、超出近期窗口后的语义召回、维护失败、删除水位和旧快照导入。
+- `ContextAssemblerTest`：单长轮/并行调用配对、完整历史轮淘汰、工具/schema/hints 预算、原文不变和超大用户输入拒绝。
+- `ConversationMemoryControllerTest`：真实记忆存储与 HTTP 管理契约。真实 PostgreSQL 重启路径见 `PersistenceRestartHttpTest` 与 [存储设计](design/持久化存储.md)。
+
+**M2 后续任务**：
+
+1. **Token 校准**：结合实际供应商 tokenizer 或真实 `usage.prompt_tokens` 校准保守估算，报告误差分布。桩里返回预设 usage 只能验证计算流程，不能证明与真实模型相差 ±10%。
+2. **信息损失与记忆质量**：独立任务集检验摘要遗漏、事实更新冲突、错误召回和多次运行稳定性；对比没有摘要/没有召回的基线，量化成本与质量，不预设一定改善。
+3. **更精细的工具压缩**：有证据表明当前前缀截短遗漏关键结论时，再引入保留引用和结构字段的压缩；保持原始结果可追溯及工具配对。
+4. **用户与生命周期**：明确认证、所有权和删除要求后再做 userId 跨会话记忆、TTL/时间衰减及完整数据删除。当前删除长期事实不会删除原文或已提交 run 的快照。
+5. **规模与部署**：当事实量或多实例需求超过当前范围，再评估 pgvector/ANN、维护任务认领和分布式租约；PostgreSQL 的持久化本身不提供这些能力。
 
 ---
 
@@ -225,8 +249,8 @@ Reflection（自我批评）能提升质量，但成本翻倍且容易"越改越
 **为什么难**：工具选择错误、参数错误、结果过长、多个调用之间有依赖（B 需要 A 的输出）。
 主流做法是并行 + 依赖图，但模型给的 `tool_calls` 是平坦列表，**依赖关系要靠参数引用推断**。
 
-**现状**：一轮内并行执行，无依赖分析；参数只有运行时业务校验，没有 JSON Schema 校验；
-结果全量回填。
+**现状**：一轮内并行执行，无依赖分析；参数只有运行时业务校验，没有统一 JSON Schema 校验；
+原始结果完整保存与整批回填，模型投影可截短工具文本和移除早期完整批次。
 
 **目标设计（M3/M4）**：
 1. **统一 JSON Schema 校验**：用 `networknt/json-schema-validator`（或自写最小子集）
@@ -270,8 +294,7 @@ Reflection（自我批评）能提升质量，但成本翻倍且容易"越改越
 只看最终答案会高估能力。轨迹级评测需要：可重复的任务集、允许的工具、成功条件、
 以及**多次运行的稳定性指标**（pass^k，而不是 pass@k）。
 
-**现状**：只有 RAG 检索评测（recall/MRR）+ FULL 模式 LLM-judge；
-Agent 的任务成功率**完全没有测**（这是当前最大的证据缺口）。
+**现状**：已有 RAG 检索评测（recall/MRR）+ FULL 模式 LLM-judge；另有 [20 题真实 qwen-plus 历史实验](evaluation/README.md)，严格通过 18/20、运行状态 20/20 SUCCEEDED。该实验在数据库持久化及记忆改造前完成，题目指定工具、每题只运行一次，使用当时的内存业务存储和文件检查点；不是当前版本重测，也不能证明开放任务自主工具选择或多次运行稳定性。当前记忆与上下文的信息损失、召回质量和轨迹质量改进仍需独立评测。
 
 **目标设计（M6）**：
 1. **Agent 任务集**：`docs/eval/agent-tasks.jsonl`，每条：`task`、`allowedTools`、
@@ -298,8 +321,8 @@ Agent 的任务成功率**完全没有测**（这是当前最大的证据缺口�
 **为什么难**：RAG 检索到的文档、工具返回的内容都是**不可信输入**，但模型会把它们当指令。
 "提示词里写不要听"不是防护。真正的边界是：**模型不能自己授予自己权限**。
 
-**现状**：有工具注册检查、知识库范围检查、入站 Key、写工具审批。
-**没有**：内容隔离、注入检测、工具级权限、审计。
+**现状**：有工具注册检查、知识库范围检查、入站 Key、写工具审批；摘要与长期事实以标注的数据消息注入，system 明确记忆不能授权。
+**没有**：完整内容隔离/注入防护、用户资源归属、工具级 scopes、独立审计体系。提示词声明不能当作完整安全保障。
 
 **目标设计（M7）**：
 1. **内容隔离标记**：所有工具结果与检索片段在进入上下文时包裹为
@@ -372,7 +395,7 @@ Agent 的任务成功率**完全没有测**（这是当前最大的证据缺口�
 | 里程碑 | 主题 | 关键交付 | 依赖 | 预估 |
 |---|---|---|---|---|
 | **M1（W10，进行中）** | 可靠性 | ✅ 幂等键、快照意图/核实；待做步骤级重试、补偿登记 | — | 3–4 天 |
-| **M2（W11）** | 上下文工程 | token 校准、工具结果压缩、滚动摘要、情景记忆 | M1（恢复语义稳定） | 4–5 天 |
+| **M2（首批已落地，继续）** | 上下文工程 | ✅ 共享完整原文、滚动摘要、带证据事实/语义召回、有界投影；待做精确校准、记忆质量评测、userId/TTL | M1（恢复语义稳定） | 按后续任务评估 |
 | **M3（W12）** | 规划与控制 | 偏离检测/重规划、reflection 开关、Schema 校验、依赖 DAG | M1 | 4–5 天 |
 | **M4（W13）** | Agent 评测 | 任务集 20 条、轨迹断言、pass^k、脚本与报告 | M3（工具序列稳定） | 3–4 天 |
 | **M5（W14）** | 多智能体 | 子运行、预算预留、深度限制、摘要回传 | M1+M4 | 4–5 天 |
@@ -432,10 +455,10 @@ test(runtime): 补 repeatedResumeDoesNotDuplicateWrite
 
 | # | 缺陷 | 影响 | 建议 |
 |---|---|---|---|
-| R1 | M1 首批已增加幂等键与未知结果屏障 | 内存业务记录丢失或外部工具无结果查询时，仍需人工核实 | 外部业务持久凭证与后续可靠性工作；禁止默认重放 |
+| R1 | 已有 SQL 幂等凭证与未知结果屏障，业务/检查点仍分开提交 | 外部工具无结果查询或凭证未知时仍需人工核实 | 继续明确工具契约；禁止默认重放 |
 | R2 | 预算有界超出（收尾 +1、批内工具一批） | 严格配额场景不适用 | 已在文档声明；如需严格，改为批前逐个扣减 |
 | R3 | 驱动线程持锁跨越模型调用 | 同时刻的审批/取消请求会等待 | 改为"锁只保护状态变更"，模型调用在锁外 |
-| R4 | 单实例文件存储，无租约 | 多实例下同一 run 可能被两个进程驱动 | 文件锁（`FileLock`）先做单机多进程；再谈分布式 |
+| R4 | 已改 PostgreSQL 快照，但运行驱动仍只用进程内锁，无租约 | 多实例下同一 run 可能被两个进程驱动 | 需要多实例时增加数据库运行认领/租约与失效语义；不能靠换数据库推导执行所有权 |
 | R5 | 快照非 WAL | 崩溃丢最后一个未完成步骤 | 若要更强，改为"事件追加 + 周期性快照" |
 | R6 | 无步骤级重试 | 单步失败只能整轮重来 | M1 |
 | R7 | 无管理台视图 | 只能 curl | M7 |
@@ -454,11 +477,12 @@ test(runtime): 补 repeatedResumeDoesNotDuplicateWrite
 
 | # | 缺陷 | 影响 |
 |---|---|---|
-| A1 | `AgentService` 同会话并发 `load→save` 丢更新 | 并发聊天会丢消息（当前应顺序使用） |
+| A1（已解决） | 同会话不再整份 `load→save`，改为唯一 turnId 幂等追加原文 | 并发完成轮次不会互相覆盖；并发启动请求仍可能看不到彼此尚未完成的回答 |
 | A2 | 评测 `recallAtK` 是 any-hit 口径 | 多 golden 时不是集合召回（已在文档声明） |
 | A3 | `sources` 片段只截 200 字 | 长切片的答案可能被截断 |
-| A4 | 入库多存储顺序写、无原子发布 | READY 之后仍可能读到部分索引 |
+| A4 | SQL 向量、Lucene 和 READY 状态分步写，未建立跨存储事务 | 已有 READY 过滤与启动索引重建；运行中跨索引一致性仍需按真实故障窗口验证 |
 | A5 | `drivers`/`workers`/`sse` 均为无界队列 | 过载时无背压 |
+| A6 | 长期事实无 TTL/userId，召回和摘要未做质量量测 | 当前只在知识库与会话范围使用；不能声称完整个性化、自动遗忘或质量提升 |
 
 ---
 
@@ -468,7 +492,7 @@ test(runtime): 补 repeatedResumeDoesNotDuplicateWrite
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/v1/runtime/runs` | `{kbId, question, conversationId?}` → 202 + RunView |
+| POST | `/v1/runtime/runs` | `{kbId, question, conversationId?}` → 202 + RunView（包含继续会话所需 conversationId） |
 | GET | `/v1/runtime/runs` | 列表（倒序） |
 | GET | `/v1/runtime/runs/{id}` | 快照（状态/计划/进度/预算，**不含消息**） |
 | GET | `/v1/runtime/runs/{id}/events` | SSE，`after` / `Last-Event-ID` 重放 |
@@ -478,22 +502,51 @@ test(runtime): 补 repeatedResumeDoesNotDuplicateWrite
 | POST | `/v1/runtime/runs/{id}/reconcile` | `{toolCallId, result}` 记录人工核实事实；相同结果幂等，非取消运行仍须显式 resume |
 | GET | `/v1/runtime/tools` | 工具清单 + `approvalRequired` |
 
+记忆管理接口（均需 `kbId` 查询参数，沿用 `/v1` 入站 Key，没有用户级资源归属隔离）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/conversations/{conversationId}` | 摘要、水位、归档/待处理轮次和维护错误 |
+| GET | `/v1/conversations/{conversationId}/turns` | `afterSequence` 游标、`limit=1..100`，完整原文分页 |
+| GET | `/v1/conversations/{conversationId}/memories` | 有效事实、证据、来源及 embeddingReady |
+| PUT | `/v1/conversations/{conversationId}/memories/{key}` | `{"value":"..."}`，手动增改事实，来源标记 manual |
+| DELETE | `/v1/conversations/{conversationId}/memories/{key}` | 长期事实删除水位；原文及已提交 run 快照保留 |
+| POST | `/v1/conversations/{conversationId}/maintenance` | 显式维护重试；可能产生模型/Embedding 调用 |
+
 ### 8.2 配置项
 
 ```yaml
 aihub:
   runtime:
-    store-dir: ./data/runtime      # 检查点目录
+    store-dir: ./data/runtime      # 旧 JSON 导入目录；当前检查点在 PostgreSQL
     max-model-calls: 8             # 模型调用上限
     max-tool-calls: 8              # 工具调用上限
-    max-tokens: 16000              # token 粗估上限
+    max-tokens: 16000              # 累计字符数/4估算消耗，不是单次上下文窗口
     deadline-ms: 120000            # 墙钟上限
     parallel-tools: true           # 一轮多工具并行
     approval-tools: create_ticket  # 额外审批名单（sideEffect=true 自动审批）
     mcp-tools: true                # 是否接入 MCP 工具
+  memory:
+    context-window-tokens: 32768   # UTF-8字节保守估算窗口，非精确tokenizer
+    output-reserve-tokens: 4096    # 单次输出预留，实际请求max_tokens
+    tool-result-max-chars: 4000    # 工具文本投影前缀上限，附截断说明
+    recent-turns: 6                # 完整近期轮次候选
+    max-facts: 200                 # 每会话有效长期事实上限
+    recall-top-k: 4
+    recall-min-similarity: 0.65
+    maintenance-input-tokens: 6000 # 维护输入的UTF-8字节预算
+    summary-tokens: 1200           # 派生摘要的UTF-8字节上限
+    timeout-seconds: 20            # 单次维护模型请求超时；Embedding至多10秒/一次
+    max-facts-per-maintenance: 8
 ```
 
-### 8.3 测试清单（119 项）
+数据库使用 `spring.datasource.*`，本地默认 `jdbc:postgresql://localhost:15432/aihub`；Compose 连接容器内 PostgreSQL。环境变量为 `AIHUB_POSTGRES_URL / USER / PASSWORD`，数据库名与映射端口见 [.env.example](../.env.example)。
+
+记忆维护的模型调用不计入 run 的四维预算计数，输入/输出和超时另受上面配置约束；实际成本核对网关 usage。Embedding 失败保留可词面召回的事实，后续维护可补向量。没有 pgvector 扩展要求。
+
+### 8.3 历史测试清单（M1 首批：119 项）
+
+以下保留当时的分类与数量，便于阅读历史进度；当前新增 PostgreSQL、原文/摘要/长期事实、上下文压缩与重启路径测试，以实际执行结果为准。
 
 | 模块 | 数量 | 代表测试 |
 |---|---|---|
@@ -510,5 +563,8 @@ aihub:
 
 - 总体设计：[总体设计.md](design/总体设计.md)
 - Runtime 设计：[运行时设计.md](design/运行时设计.md)
+- 持久化设计：[持久化存储.md](design/持久化存储.md)
+- 会话记忆与上下文：[记忆与上下文设计.md](design/记忆与上下文设计.md)
+- Java 面试学习指南：[AIHub-Agent开发学习与面试指南.md](interview/AIHub-Agent开发学习与面试指南.md)
 - 开发进度（历史）：[PROGRESS.md](PROGRESS.md)
 - 面试逐字稿：[AIHub-项目讲解与面试逐字稿.md](interview/AIHub-项目讲解与面试逐字稿.md)

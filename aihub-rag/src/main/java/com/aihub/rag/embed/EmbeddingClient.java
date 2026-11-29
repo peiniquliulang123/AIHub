@@ -45,24 +45,32 @@ public class EmbeddingClient {
 
     /** 按输入顺序返回向量 */
     public float[][] embed(List<String> texts) {
+        return embed(texts, Duration.ofSeconds(30), MAX_ATTEMPTS);
+    }
+
+    /** Bounded calls for optional conversation recall/maintenance; the ingestion defaults remain unchanged. */
+    public float[][] embed(List<String> texts, Duration timeout, int maxAttempts) {
+        if (timeout == null || timeout.isNegative() || timeout.isZero() || maxAttempts < 1) {
+            throw new IllegalArgumentException("Invalid embedding timeout/attempts");
+        }
         int batch = properties.effectiveRag().embeddingBatchSize();
         float[][] out = new float[texts.size()][];
         for (int from = 0; from < texts.size(); from += batch) {
             List<String> sub = texts.subList(from, Math.min(from + batch, texts.size()));
-            float[][] part = embedBatch(sub);
+            float[][] part = embedBatch(sub, timeout, maxAttempts);
             System.arraycopy(part, 0, out, from, part.length);
         }
         return out;
     }
 
-    private float[][] embedBatch(List<String> texts) {
+    private float[][] embedBatch(List<String> texts, Duration timeout, int maxAttempts) {
         var ds = properties.effectiveDashscope();
         if (ds.apiKey() == null || ds.apiKey().isBlank()) {
             throw new IllegalStateException("DASHSCOPE_API_KEY 未配置，无法向量化");
         }
         String url = ds.baseUrl() + "/compatible-mode/v1/embeddings";
 
-        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", ds.embeddingModel());
             body.put("input", texts);
@@ -72,7 +80,7 @@ public class EmbeddingClient {
             try {
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(url))
-                        .timeout(Duration.ofSeconds(30))
+                        .timeout(timeout)
                         .header("Content-Type", "application/json")
                         .header("Authorization", "Bearer " + ds.apiKey())
                         .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
@@ -83,16 +91,19 @@ public class EmbeddingClient {
                     return parse(resp.body(), texts.size());
                 }
                 if (resp.statusCode() == 429 || resp.statusCode() >= 500) {
-                    log.warn("[retry] embedding 返回 {}（第 {}/{} 次）", resp.statusCode(), attempt, MAX_ATTEMPTS);
-                    sleep(attempt);
-                    continue;
+                    if (attempt < maxAttempts) {
+                        log.warn("[retry] embedding 返回 {}（第 {}/{} 次）", resp.statusCode(), attempt, maxAttempts);
+                        sleep(attempt);
+                        continue;
+                    }
+                    throw new IllegalStateException("embedding 重试耗尽 status=" + resp.statusCode());
                 }
                 throw new IllegalStateException("embedding 失败 status=" + resp.statusCode() + " body=" + resp.body());
             } catch (IOException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
                 }
-                if (attempt < MAX_ATTEMPTS) {
+                if (attempt < maxAttempts) {
                     sleep(attempt);
                     continue;
                 }

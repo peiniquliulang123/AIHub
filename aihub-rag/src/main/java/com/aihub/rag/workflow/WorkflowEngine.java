@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
 /**
  * 前沿调度的唯一控制入口：节点工作线程只计算输出，由协调线程提交输出、状态和事件。
  * 协调与执行分池，避免多个 run 同时占满线程后等待同池任务的饥饿死锁。
- * 运行检查点和事件写入 MySQL，重启后显式恢复；节点仍必须只读或业务幂等。
+ * 运行检查点和事件写入 PostgreSQL，重启后显式恢复；节点仍必须只读或业务幂等。
  */
 @Component
 public class WorkflowEngine {

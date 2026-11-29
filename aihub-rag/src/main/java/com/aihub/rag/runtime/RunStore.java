@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * 运行记录存储。
  *
- * <p>生产使用 MySQL 检查点（{@link JdbcRunStore}）；文件实现保留为旧数据与机制测试的读取入口。
+ * <p>生产使用 PostgreSQL 检查点（{@link JdbcRunStore}）；文件实现保留为旧数据与机制测试的读取入口。
  * 保存是同步提交：失败必须向运行时传播，禁止回退为仅更新内存。
  */
 public interface RunStore {

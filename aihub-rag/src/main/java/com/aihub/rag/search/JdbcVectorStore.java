@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Durable vectors in MySQL; exact cosine ranking is unchanged, not an ANN index. */
+/** Durable vectors in PostgreSQL; exact cosine ranking is unchanged, not an ANN index. */
 @Component
 @DependsOnDatabaseInitialization
 public class JdbcVectorStore implements VectorStore {

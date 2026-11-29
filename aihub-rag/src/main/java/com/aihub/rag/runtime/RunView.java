@@ -12,6 +12,7 @@ import java.util.List;
 public record RunView(
         String id,
         String kbId,
+        String conversationId,
         String question,
         String state,
         List<PlanStep> plan,
@@ -40,6 +41,7 @@ public record RunView(
             return new RunView(
                     run.id,
                     run.kbId,
+                    run.conversationId,
                     run.question,
                     run.state,
                     run.plan == null ? List.of() : new ArrayList<>(run.plan),

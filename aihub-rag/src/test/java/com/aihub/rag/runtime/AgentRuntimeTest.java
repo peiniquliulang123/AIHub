@@ -1,6 +1,7 @@
 package com.aihub.rag.runtime;
 
 import com.aihub.rag.support.TestDatabase;
+import com.aihub.rag.support.TestMemory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -58,7 +59,8 @@ class AgentRuntimeTest {
     private AgentRuntime runtime(TestModels.Scripted model, RuntimeSettings runtimeSettings,
                                  String subdir) {
         FileRunStore store = new FileRunStore(mapper, dir.resolve(subdir).toString());
-        return new AgentRuntime(store, model, registry, runtimeSettings, PROPS, mapper);
+        return new AgentRuntime(store, model, registry, runtimeSettings, PROPS, mapper,
+                TestMemory.empty(), TestMemory.contexts(mapper));
     }
 
     // ---------------------------------------------------------------- 主链路
@@ -90,7 +92,8 @@ class AgentRuntimeTest {
         // 第二轮请求的第一条是「当前计划步骤」提示……
         List<Map<String, Object>> secondRequest = messagesOf(model.requests().get(1));
         assertEquals("system", secondRequest.get(0).get("role"));
-        assertTrue(String.valueOf(secondRequest.get(0).get("content")).contains("当前计划步骤"));
+        assertTrue(secondRequest.stream().anyMatch(m -> "system".equals(m.get("role"))
+                && String.valueOf(m.get("content")).contains("当前计划步骤")));
         // ……但这条提示是临时的，不会污染持久化轨迹
         assertFalse(run.messages.stream().anyMatch(m ->
                 String.valueOf(m.get("content")).contains("当前计划步骤")));

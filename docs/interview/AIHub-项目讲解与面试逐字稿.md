@@ -1,6 +1,6 @@
 # AIHub 项目讲解与面试逐字稿
 
-> **当前版本提示**：本文的 `6bb7f7c` 实现与 `b17c405` 实验是持久化改造前的基线。当前业务数据和运行检查点已迁移 MySQL，工单幂等凭证可跨重启查询，工作流新增 INTERRUPTED 恢复。最新机制与阅读路线见[Agent 学习指南](AIHub-Agent开发学习与面试指南.md)及[持久化说明](../design/持久化存储.md)；下文历史性能数字不代表新存储版本的测量。
+> **当前版本提示**：本文的 `6bb7f7c` 实现与 `b17c405` 实验是持久化改造前的基线。当前业务数据和运行检查点使用 PostgreSQL，工单幂等凭证可跨重启查询，工作流支持 INTERRUPTED 恢复，两个 Agent 入口共享会话记忆。最新机制与阅读路线见[Agent 学习指南](AIHub-Agent开发学习与面试指南.md)、[持久化说明](../design/持久化存储.md)和[记忆设计](../design/记忆与上下文设计.md)；下文历史性能数字不代表新版本测量。
 
 > 更新日期：2026-11-29；业务源码基线：6bb7f7c（W9 Runtime + M1 可靠性首批）。
 > 适用方向：高性能后端、Agent 工程。两版简历共用项目事实，按不同主线组织讲述。
@@ -196,7 +196,7 @@ aihub-gateway：鉴权 -> 路由 / 令牌桶 -> SSE / JSON -> 后台用量记录
 | 运行事实与检查点 | [AgentRun](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRun.java)、[FileRunStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/FileRunStore.java) | toolExecutions、pendingApprovals、pendingResults、save、findUnfinished |
 | 写调用与核实 | [ToolExecution](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolExecution.java)、[ToolContext](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolContext.java)、[TicketStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/tools/TicketStore.java) | INTENT / RESULT / UNKNOWN、forCall、create、findByIdempotencyKey |
 | 工具适配 | [ToolRegistry](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolRegistry.java)、[McpToolSource](../../aihub-rag/src/main/java/com/aihub/rag/runtime/tools/McpToolSource.java) | resolve、needsApproval、execute、recoverResult |
-| W7 对照入口 | [AgentService](../../aihub-rag/src/main/java/com/aihub/rag/agent/AgentService.java)、[ConversationStore](../../aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java) | chat、executeTool、load、save、trim |
+| W7 对照入口 | [AgentService](../../aihub-rag/src/main/java/com/aihub/rag/agent/AgentService.java)、[历史 ConversationStore](https://github.com/peiniquliulang123/AIHub/blob/6bb7f7c/aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java) | chat、executeTool、load、save、trim |
 | MCP 子集 | [McpClient](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpClient.java)、[McpServerController](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpServerController.java) | listTools、rpc、callTool、handle、toolsCall |
 | RAG / 缓存 | [RagChatService](../../aihub-rag/src/main/java/com/aihub/rag/chat/RagChatService.java)、[InMemorySemanticCache](../../aihub-rag/src/main/java/com/aihub/rag/cache/InMemorySemanticCache.java) | prepare、retrieve、answer、streamAnswer、remember |
 | 入库 / 检索 | [IngestionService](../../aihub-rag/src/main/java/com/aihub/rag/ingest/IngestionService.java)、[KeywordSearcher](../../aihub-rag/src/main/java/com/aihub/rag/search/KeywordSearcher.java)、[RrfMerger](../../aihub-rag/src/main/java/com/aihub/rag/search/RrfMerger.java) | ingest、replaceDoc、search、merge |
@@ -243,7 +243,7 @@ aihub-gateway：鉴权 -> 路由 / 令牌桶 -> SSE / JSON -> 后台用量记录
 |---|---|
 | [`AgentController.chat`](../../aihub-rag/src/main/java/com/aihub/rag/api/AgentController.java#L51) | 校验请求，选择普通 JSON 返回或 SSE 事件返回。 |
 | [`AgentService.chat`](../../aihub-rag/src/main/java/com/aihub/rag/agent/AgentService.java#L63) | 多轮调用的控制者，拥有下一轮决策、消息追加和结束逻辑。 |
-| [`ConversationStore.load/save/trim`](../../aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java#L27) | 内存会话与知识库绑定，构造历史记录，按完整用户轮次裁剪。 |
+| [`ConversationStore.load/save/trim` 历史源码](https://github.com/peiniquliulang123/AIHub/blob/6bb7f7c/aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java#L27) | 内存会话与知识库绑定，构造历史记录，按完整用户轮次裁剪。 |
 | [`McpClient.listTools/callTool`](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpClient.java#L63) | 发现工具、转换 Schema、通过 JSON-RPC HTTP 执行工具。 |
 | [`McpServerController.handle/toolsCall`](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpServerController.java#L55) | 自托管 MCP 方法分发，提供 `kb_search`。 |
 | [`GatewayChatClient.blocking`](../../aihub-rag/src/main/java/com/aihub/rag/chat/GatewayChatClient.java#L40) | 发送对话生成请求到模型网关。Agent 当前每轮使用阻塞式、非流式模型请求。 |
@@ -304,7 +304,7 @@ messages.add(toolMsg);
 
 ### 4.5 窗口裁剪：保持协议完整，不承诺硬 Token 上限
 
-[`ConversationStore.trim`](../../aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java#L54) 的算法是：
+[`ConversationStore.trim` 历史源码](https://github.com/peiniquliulang123/AIHub/blob/6bb7f7c/aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java#L54) 的算法是：
 
 1. 消息数不超过 `WINDOW + 1` 时不裁剪。`WINDOW=14`，另外一条是 system。
 2. 计算期望截断位置 `cutoff = messages.size() - WINDOW`。
@@ -345,7 +345,7 @@ Agent 的 `stream=true` 也有明确范围：模型每轮依然是 `stream=false
 | `toolFailureBecomesAResultForModelSelfCorrection` | 人工指定模型响应下，工具失败被回填，执行器能进入下一次模型调用；不证明真实模型能自主修复。 |
 | `roundLimitSavesFinalAnswerAndDoesNotPersistTheOneOffStopInstruction` | 最后请求移除 tools，答案入记忆，临时收尾指令不残留。 |
 | `inventedToolsCannotReachMcp` | 未注册名称不会被发送给 MCP。 |
-| [`ConversationStoreTest`](../../aihub-rag/src/test/java/com/aihub/rag/agent/ConversationStoreTest.java) 的三个用例 | 完整轮次裁剪、超长旧轮整体淘汰、会话不可换知识库。 |
+| [`ConversationStoreTest` 历史测试](https://github.com/peiniquliulang123/AIHub/blob/6bb7f7c/aihub-rag/src/test/java/com/aihub/rag/agent/ConversationStoreTest.java) 的三个用例 | 完整轮次裁剪、超长旧轮整体淘汰、会话不可换知识库。 |
 | [`AgentHttpIntegrationTest.fullAgentPathCallsMcpAndBuiltinsKeepsMemoryAndStreamsEvents`](../../aihub-rag/src/test/java/com/aihub/rag/agent/AgentHttpIntegrationTest.java#L151) | 本地模型协议桩下，实际 HTTP 入库、MCP 调用、内置工具、追问和 SSE 契约可协同工作。 |
 | `mcpRequiresAuthenticationAndProtocolErrorsStayJsonRpc` 与 [`McpServerControllerTest`](../../aihub-rag/src/test/java/com/aihub/rag/agent/McpServerControllerTest.java) | 入站凭证检查与 JSON-RPC 错误的 ID、错误码、通知响应契约。 |
 

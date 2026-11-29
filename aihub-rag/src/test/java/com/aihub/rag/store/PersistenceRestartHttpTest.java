@@ -29,7 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Three real application JVMs, with abrupt exits between them. Default: disk-backed H2;
- * AIHUB_TEST_MYSQL_URL opts into an isolated real MySQL database using exactly the same test.
+ * AIHUB_TEST_POSTGRES_URL opts into an isolated real PostgreSQL database using exactly the same test.
  * The model is a local protocol fixture, never a paid API.
  */
 class PersistenceRestartHttpTest {
@@ -65,7 +65,11 @@ class PersistenceRestartHttpTest {
                     }
                     List<Object> data = new ArrayList<>();
                     for (int i = 0; i < body.path("input").size(); i++) {
-                        data.add(Map.of("index", i, "embedding", List.of(1.0, 0.0, 0.0)));
+                        String input = body.path("input").get(i).asText();
+                        boolean codeword = input.contains("PERSIST_MARKER") || input.contains("暗号")
+                                || input.contains("口令");
+                        data.add(Map.of("index", i, "embedding", codeword
+                                ? List.of(1.0, 0.0, 0.0) : List.of(0.0, 1.0, 0.0)));
                     }
                     response = Map.of("data", data);
                 } else {
@@ -102,6 +106,22 @@ class PersistenceRestartHttpTest {
                     "question", "请记住暗号 PERSIST_MARKER", "stream", false));
             String conversationId = conversation.path("conversationId").asText();
             assertThat(conversation.path("answer").asText()).contains("PERSIST_MARKER");
+            // 超出最近6轮；fixture摘要刻意不保留暗号，后续必须从持久长期事实召回。
+            for (int i = 0; i < 7; i++) {
+                post("/v1/agent/chat", Map.of("kbId", kb, "question", "记录日常交流 " + i,
+                        "conversationId", conversationId, "stream", false));
+            }
+            String memoryPath = "/v1/conversations/" + conversationId;
+            JsonNode memoryBefore = get(memoryPath + "?kbId=" + kb);
+            assertThat(memoryBefore.path("archivedTurns").asLong()).isEqualTo(8);
+            assertThat(memoryBefore.path("pendingTurns").asLong()).isZero();
+            assertThat(memoryBefore.path("summary").asText()).doesNotContain("PERSIST_MARKER");
+            JsonNode savedFacts = get(memoryPath + "/memories?kbId=" + kb);
+            assertThat(savedFacts).hasSize(1);
+            assertThat(savedFacts.get(0).path("value").asText()).isEqualTo("PERSIST_MARKER");
+            assertThat(savedFacts.get(0).path("embeddingReady").asBoolean()).isTrue();
+            // 原文全量可读，而供模型使用的最近窗口已经排除了携带暗号的首轮。
+            assertThat(get(memoryPath + "/turns?kbId=" + kb + "&limit=100")).hasSize(8);
 
             String workflow = post("/v1/workflow/run", Map.of("dsl", Map.of("version", "1.0",
                     "nodes", List.of(Map.of("id", "start", "type", "start", "config", Map.of()),
@@ -131,6 +151,9 @@ class PersistenceRestartHttpTest {
 
             start(model.getAddress().getPort());
             assertThat(embeddings.get()).as("启动应从已保存向量恢复，不能重新请求模型向量化").isEqualTo(beforeRestart);
+            assertThat(get(memoryPath + "?kbId=" + kb).path("summaryThrough").asLong())
+                    .isEqualTo(memoryBefore.path("summaryThrough").asLong());
+            assertThat(get(memoryPath + "/memories?kbId=" + kb)).isEqualTo(savedFacts);
             assertThat(get("/v1/kb/" + kb).path("documents")).hasSize(2);
             assertThat(get(docPath(kb, interrupted)).path("status").asText()).isEqualTo("FAILED");
             post(docPath(kb, interrupted) + "/retry", Map.of());
@@ -138,9 +161,17 @@ class PersistenceRestartHttpTest {
             assertThat(post(chatPath(kb), Map.of("question", "E203 怎样处理？", "stream", false))
                     .path("sources")).isNotEmpty();
 
-            JsonNode remembered = post("/v1/agent/chat", Map.of("kbId", kb, "question", "之前的暗号是什么？",
-                    "conversationId", conversationId, "stream", false));
-            assertThat(remembered.path("answer").asText()).contains("PERSIST_MARKER");
+            String recallingRun = post("/v1/runtime/runs", Map.of("kbId", kb,
+                    "question", "之前的口令是什么？", "conversationId", conversationId)).path("id").asText();
+            JsonNode remembered = waitField("/v1/runtime/runs/" + recallingRun, "state", "SUCCEEDED");
+            assertThat(remembered.path("conversationId").asText()).isEqualTo(conversationId);
+            assertThat(remembered.path("answer").asText()).contains("PERSIST_MARKER", "RUNTIME_TURN_MARKER");
+            JsonNode shared = post("/v1/agent/chat", Map.of("kbId", kb,
+                    "question", "Runtime 上一轮结果是什么？", "conversationId", conversationId, "stream", false));
+            assertThat(shared.path("answer").asText()).contains("RUNTIME_TURN_MARKER");
+            JsonNode isolated = post("/v1/agent/chat", Map.of("kbId", kb,
+                    "question", "之前的口令是什么？", "stream", false));
+            assertThat(isolated.path("answer").asText()).isEqualTo("NOT_FOUND");
             JsonNode savedWorkflow = get("/v1/workflow/runs/" + workflow);
             assertThat(savedWorkflow.path("nodeRuns").path("out").path("output").asText()).isEqualTo("saved:workflow-marker");
             assertThat(raw("GET", "/v1/workflow/runs/" + workflow + "/events?after=0", null))
@@ -178,6 +209,24 @@ class PersistenceRestartHttpTest {
         JsonNode messages = body.path("messages");
         String first = messages.path(0).path("content").asText();
         JsonNode last = messages.path(messages.size() - 1);
+        if (first.contains("[MEMORY_CONSOLIDATION]")) {
+            List<Object> facts = new ArrayList<>();
+            // 原文证据只从维护输入中本次尚未处理的用户轮取，不能由summary/assistant补造。
+            try {
+                JsonNode input = json.readTree(last.path("content").asText());
+                for (JsonNode turn : input.path("turns")) {
+                    if (turn.path("user").asText().contains("请记住暗号 PERSIST_MARKER")) {
+                        facts.add(Map.of("key", "secret", "value", "PERSIST_MARKER",
+                                "evidence", "请记住暗号 PERSIST_MARKER",
+                                "sourceTurnId", turn.path("turnId").asText()));
+                    }
+                }
+                return text(json.writeValueAsString(Map.of("summary", "先前进行了日常交流；具体偏好需查询长期事实。",
+                        "memories", facts)));
+            } catch (IOException invalidFixture) {
+                throw new AssertionError(invalidFixture);
+            }
+        }
         if (first.contains("任务规划器")) { return text("{\"steps\":[{\"goal\":\"完成任务\",\"tool\":null}]}"); }
         if (first.contains("生成一个用户")) { return text("E203 怎样处理？"); }
         if (first.contains("评测裁判")) { return text("{\"correct\":true}"); }
@@ -192,7 +241,14 @@ class PersistenceRestartHttpTest {
         if (body.has("tools") && question.contains("查询持久化工单")) {
             return call("search_tickets", "{\"keyword\":\"持久化工单\"}");
         }
-        if (question.contains("暗号")) { return text(messages.toString().contains("PERSIST_MARKER") ? "PERSIST_MARKER" : "NOT_FOUND"); }
+        if (question.contains("暗号") || question.contains("口令")) {
+            boolean runtime = first.contains("带预算与审批");
+            return text(messages.toString().contains("PERSIST_MARKER")
+                    ? "PERSIST_MARKER" + (runtime ? " RUNTIME_TURN_MARKER" : "") : "NOT_FOUND");
+        }
+        if (question.contains("Runtime 上一轮")) {
+            return text(messages.toString().contains("RUNTIME_TURN_MARKER") ? "RUNTIME_TURN_MARKER" : "NOT_FOUND");
+        }
         return text("停止设备，检查冷却水泵和接线，并按安全规程联系维修。[1]");
     }
 
@@ -208,25 +264,26 @@ class PersistenceRestartHttpTest {
 
     private void start(int modelPort) throws Exception {
         try (ServerSocket socket = new ServerSocket(0)) { appPort = socket.getLocalPort(); }
-        String mysql = System.getenv("AIHUB_TEST_MYSQL_URL");
-        boolean realMysql = mysql != null && !mysql.isBlank();
+        String postgres = System.getenv("AIHUB_TEST_POSTGRES_URL");
+        boolean realPostgres = postgres != null && !postgres.isBlank();
         // H2 normally delays disk writes; crash tests require synchronous commit durability.
-        String url = realMysql ? mysql : "jdbc:h2:file:" + dir.resolve("database")
-                + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;WRITE_DELAY=0";
-        String username = realMysql ? System.getenv().getOrDefault("AIHUB_TEST_MYSQL_USER", "root") : "sa";
-        String password = realMysql ? System.getenv().getOrDefault("AIHUB_TEST_MYSQL_PASSWORD", "") : "";
+        String url = realPostgres ? postgres : "jdbc:h2:file:" + dir.resolve("database")
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;WRITE_DELAY=0";
+        String username = realPostgres ? System.getenv().getOrDefault("AIHUB_TEST_POSTGRES_USER", "aihub") : "sa";
+        String password = realPostgres ? System.getenv().getOrDefault("AIHUB_TEST_POSTGRES_PASSWORD", "") : "";
         String model = "http://127.0.0.1:" + modelPort;
         List<String> command = List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Xmx256m", "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
                 "com.aihub.rag.RagApplication", "--server.port=" + appPort,
                 "--spring.datasource.url=" + url, "--spring.datasource.username=" + username,
                 "--spring.datasource.password=" + password,
-                "--spring.datasource.driver-class-name=" + (realMysql ? "com.mysql.cj.jdbc.Driver" : "org.h2.Driver"),
+                "--spring.datasource.driver-class-name=" + (realPostgres ? "org.postgresql.Driver" : "org.h2.Driver"),
                 "--aihub.storage.index-dir=" + dir.resolve("lucene"),
                 "--aihub.runtime.store-dir=" + dir.resolve("legacy"), "--aihub.runtime.mcp-tools=false",
                 "--aihub.rag.agent.mcp-enabled=false", "--aihub.rag.api-keys[0]=restart-fixture",
                 "--aihub.rag.gateway.base-url=" + model, "--aihub.rag.gateway.api-key=fixture",
                 "--aihub.rag.dashscope.base-url=" + model, "--aihub.rag.dashscope.api-key=fixture",
+                "--aihub.rag.dashscope.embedding-dimensions=3",
                 "--aihub.rag.dashscope.rerank-enabled=false");
         Path log = dir.resolve("app-" + (++starts) + ".log");
         app = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();

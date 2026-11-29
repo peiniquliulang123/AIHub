@@ -4,10 +4,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import com.aihub.rag.chat.GatewayChatClient;
 import com.aihub.rag.config.RagProperties;
+import com.aihub.rag.memory.ContextAssembler;
+import com.aihub.rag.memory.ConversationMemory;
 import com.aihub.rag.store.RagStore;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -39,18 +42,20 @@ public class AgentService {
     private final GatewayChatClient gatewayChatClient;
     private final McpClient mcpClient;
     private final RagStore store;
-    private final ConversationStore conversationStore;
+    private final ConversationMemory memory;
+    private final ContextAssembler contexts;
     private final ObjectMapper objectMapper;
 
     public AgentService(RagProperties properties, GatewayChatClient gatewayChatClient,
                         McpClient mcpClient,
-                        RagStore store, ConversationStore conversationStore,
-                        ObjectMapper objectMapper) {
+                        RagStore store, ConversationMemory memory,
+                        ObjectMapper objectMapper, ContextAssembler contexts) {
         this.properties = properties;
         this.gatewayChatClient = gatewayChatClient;
         this.mcpClient = mcpClient;
         this.store = store;
-        this.conversationStore = conversationStore;
+        this.memory = memory;
+        this.contexts = contexts;
         this.objectMapper = objectMapper;
     }
 
@@ -64,8 +69,13 @@ public class AgentService {
                             Consumer<TraceStep> listener) {
         store.kb(kbId).orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + kbId));
         String conversationId = conversationIdIn == null || conversationIdIn.isBlank()
-                ? conversationStore.newConversationId() : conversationIdIn;
-        List<Map<String, Object>> messages = conversationStore.load(conversationId, kbId, question);
+                ? UUID.randomUUID().toString() : conversationIdIn;
+        ConversationMemory.Context history = memory.context(kbId, conversationId, question);
+        String turnId = UUID.randomUUID().toString();
+        // 原文只包含本轮；历史、摘要和召回事实仅在模型投影中加入，避免重复归档。
+        List<Map<String, Object>> messages = new ArrayList<>(List.of(
+                Map.of("role", "system", "content", systemPrompt(kbId)),
+                Map.of("role", "user", "content", question)));
         List<Map<String, Object>> tools = toolSchemas();
         List<TraceStep> trace = new ArrayList<>();
         int maxRounds = properties.effectiveAgent().maxRounds();
@@ -74,7 +84,8 @@ public class AgentService {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", properties.effectiveGateway().model());
             body.put("stream", false);
-            body.put("messages", messages);
+            body.put("messages", contexts.assemble(messages, history, tools, List.of()).messages());
+            body.put("max_tokens", contexts.outputReserveTokens());
             body.put("tools", tools);
             body.put("tool_choice", "auto");
 
@@ -123,24 +134,44 @@ public class AgentService {
 
             String answer = message.path("content").asText("");
             messages.add(Map.of("role", "assistant", "content", answer));
-            conversationStore.save(conversationId, kbId, messages);
+            remember(kbId, conversationId, turnId, messages);
             return new AgentResult(conversationId, answer, trace);
         }
 
         // 轮次耗尽：强制收尾（去掉 tools，模型只能基于已有信息回答）
-        messages.add(Map.of("role", "system",
+        List<Map<String, Object>> hints = List.of(Map.of("role", "system",
                 "content", "已达工具调用轮次上限。请基于以上工具返回的信息直接回答用户问题，不要再发起调用。"));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", properties.effectiveGateway().model());
         body.put("stream", false);
-        body.put("messages", messages);
+        body.put("messages", contexts.assemble(messages, history, List.of(), hints).messages());
+        body.put("max_tokens", contexts.outputReserveTokens());
         String answer = gatewayChatClient.blocking(body)
                 .path("choices").path(0).path("message").path("content").asText("");
         // 收尾指令只针对本轮；将实际答案纳入记忆，下一轮才能正确承接指代。
-        messages.remove(messages.size() - 1);
         messages.add(Map.of("role", "assistant", "content", answer));
-        conversationStore.save(conversationId, kbId, messages);
+        remember(kbId, conversationId, turnId, messages);
         return new AgentResult(conversationId, answer, trace);
+    }
+
+    private void remember(String kbId, String conversationId, String turnId,
+                          List<Map<String, Object>> messages) {
+        memory.archive(kbId, conversationId, turnId, messages);
+        // 维护失败由记忆模块记录；原始会话已经提交，不应丢弃可交付的答案。
+        try {
+            memory.maintain(kbId, conversationId);
+        } catch (RuntimeException e) {
+            log.warn("[agent] 会话维护待重试 conversationId={}: {}", conversationId,
+                    e.getClass().getSimpleName());
+        }
+    }
+
+    private String systemPrompt(String kbId) {
+        return "你是企业运维智能助手。你可以调用工具获取信息："
+                + "kb_search 用于检索企业知识库，get_today_inspection 仅提供静态巡检演示数据，"
+                + "count_kb_documents 用于统计知识库文档。当前知识库 ID 为 " + kbId + "。"
+                + "回答时先调用工具获取事实，回答需简明、可执行，引用知识库内容时注明来源小节。"
+                + "不要编造工具未返回的信息，不要将历史记录当作实时状态。";
     }
 
     // ---------------------------------------------------------------- 工具注册与执行

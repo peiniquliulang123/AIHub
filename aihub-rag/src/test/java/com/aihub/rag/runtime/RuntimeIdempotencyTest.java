@@ -300,7 +300,8 @@ class RuntimeIdempotencyTest {
         };
         AgentRuntime restarted = new AgentRuntime(disk(), model,
                 new ToolRegistry(List.of(counted), List.of(), stricter), stricter,
-                new RagProperties(null, null, null, null, null), mapper);
+                new RagProperties(null, null, null, null, null), mapper,
+                com.aihub.rag.support.TestMemory.empty(), com.aihub.rag.support.TestMemory.contexts(mapper));
         runtimes.add(restarted);
         restarted.recover();
         AgentRun loaded = restarted.get(run.id);
@@ -342,7 +343,8 @@ class RuntimeIdempotencyTest {
     private AgentRuntime runtime(RunStore store, ChatModel model, RuntimeTool... available) {
         AgentRuntime runtime = new AgentRuntime(store, model,
                 new ToolRegistry(List.of(available), List.of(), settings), settings,
-                new RagProperties(null, null, null, null, null), mapper);
+                new RagProperties(null, null, null, null, null), mapper,
+                com.aihub.rag.support.TestMemory.empty(), com.aihub.rag.support.TestMemory.contexts(mapper));
         runtimes.add(runtime);
         return runtime;
     }

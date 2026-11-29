@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -14,6 +15,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import com.aihub.rag.config.RagProperties;
+import com.aihub.rag.memory.ContextAssembler;
+import com.aihub.rag.memory.ConversationMemory;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -80,6 +83,8 @@ public class AgentRuntime {
     private final RuntimeSettings settings;
     private final RagProperties properties;
     private final ObjectMapper mapper;
+    private final ConversationMemory memory;
+    private final ContextAssembler contexts;
 
     private final ExecutorService drivers = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "runtime-driver");
@@ -94,13 +99,16 @@ public class AgentRuntime {
     });
 
     public AgentRuntime(RunStore store, ChatModel model, ToolRegistry tools,
-                        RuntimeSettings settings, RagProperties properties, ObjectMapper mapper) {
+                        RuntimeSettings settings, RagProperties properties, ObjectMapper mapper,
+                        ConversationMemory memory, ContextAssembler contexts) {
         this.store = store;
         this.model = model;
         this.tools = tools;
         this.settings = settings;
         this.properties = properties;
         this.mapper = mapper;
+        this.memory = memory;
+        this.contexts = contexts;
     }
 
     // ---------------------------------------------------------------- 生命周期
@@ -112,6 +120,17 @@ public class AgentRuntime {
     @PostConstruct
     public void recoverOnBoot() {
         recover();
+        // 终态检查点是发布凭证。崩溃可能发生在它提交之后、会话归档之前；按 runId 幂等补齐。
+        // 这里只做本地 SQL 操作，启动不会自动调用模型或重放工具。
+        for (AgentRun run : store.list()) {
+            if (run.conversationId == null || run.conversationId.isBlank()) {
+                run.conversationId = run.id;
+                checkpoint(run);
+            }
+            if (hasCompletedAnswer(run)) {
+                memory.archive(run.kbId, run.conversationId, run.id, run.messages);
+            }
+        }
     }
 
     void recover() {
@@ -153,7 +172,11 @@ public class AgentRuntime {
 
     /** 提交一次任务：立即返回运行记录（QUEUED），执行在驱动线程里异步推进。 */
     public AgentRun submit(String kbId, String question, String conversationId) {
-        AgentRun run = store.create(kbId, question, conversationId);
+        String resolvedConversation = conversationId == null || conversationId.isBlank()
+                ? UUID.randomUUID().toString() : conversationId;
+        ConversationMemory.Context history = memory.context(kbId, resolvedConversation, question);
+        AgentRun run = store.create(kbId, question, resolvedConversation);
+        run.memoryContext = history;
         run.messages.add(Map.of("role", "system", "content", BASE_SYSTEM + "\n当前知识库 ID：" + kbId));
         run.messages.add(Map.of("role", "user", "content", question));
         run.event("run_created", "kbId=" + kbId);
@@ -353,6 +376,15 @@ public class AgentRuntime {
             }
         } finally {
             run.lock.unlock();
+            if (hasCompletedAnswer(run)) {
+                // 不占用 run 的锁进行网络维护；答案与完整轨迹已经持久化。
+                try {
+                    memory.archive(run.kbId, run.conversationId, run.id, run.messages);
+                    memory.maintain(run.kbId, run.conversationId);
+                } catch (Exception e) {
+                    log.warn("[runtime] 会话维护待重试 runId={}: {}", run.id, e.getMessage());
+                }
+            }
         }
     }
 
@@ -379,9 +411,10 @@ public class AgentRuntime {
         run.transition(RunState.PLANNING);
         run.event("planning_started", null);
         Map<String, Object> body = baseBody();
-        body.put("messages", List.of(
+        body.put("messages", contexts.assemble(List.of(
                 Map.of("role", "system", "content", PLANNER_PROMPT),
-                Map.of("role", "user", "content", run.question)));
+                Map.of("role", "user", "content", run.question)),
+                run.memoryContext, List.of(), List.of()).messages());
         run.modelCalls++;
         JsonNode resp = model.chat(body);
         run.tokensEstimated += estimate(body) + estimate(resp);
@@ -436,9 +469,10 @@ public class AgentRuntime {
         }
 
         List<ToolSpec> specs = tools.specs(available);
+        List<Map<String, Object>> definitions = toolDefs(specs);
         Map<String, Object> body = baseBody();
-        body.put("messages", messagesForModel(run));
-        body.put("tools", toolDefs(specs));
+        body.put("messages", messagesForModel(run, definitions, List.of()));
+        body.put("tools", definitions);
         body.put("tool_choice", "auto");
 
         run.modelCalls++;
@@ -718,6 +752,15 @@ public class AgentRuntime {
                 run.finishedAtMs = previousFinishedAt;
                 throw e;
             }
+            if (hasCompletedAnswer(run)) {
+                try {
+                    memory.archive(run.kbId, run.conversationId, run.id, run.messages);
+                } catch (RuntimeException e) {
+                    // 终态检查点已提交，不能把成功任务改成失败或重放其写工具。
+                    // 完整轨迹仍在检查点，下一次启动按 runId 幂等补齐会话归档。
+                    log.error("[runtime] 终态会话归档待恢复 runId={}", run.id, e);
+                }
+            }
         }
     }
 
@@ -742,12 +785,11 @@ public class AgentRuntime {
 
     private void wrapUp(AgentRun run, String reason) {
         run.event("budget_exhausted", reason);
-        List<Map<String, Object>> messages = new ArrayList<>(messagesForModel(run));
-        messages.add(Map.of("role", "system", "content",
-                "预算即将耗尽（" + reason + "）。请基于已获得的信息直接给出最终回答，不要再调用工具。"));
         Map<String, Object> body = baseBody();
-        body.put("messages", messages);
         try {
+            body.put("messages", messagesForModel(run, List.of(), List.of(Map.of(
+                    "role", "system", "content", "预算即将耗尽（" + reason
+                            + "）。请基于已获得的信息直接给出最终回答，不要再调用工具。"))));
             run.modelCalls++;
             JsonNode resp = model.chat(body);
             run.tokensEstimated += estimate(body) + estimate(resp);
@@ -781,16 +823,27 @@ public class AgentRuntime {
 
     // ---------------------------------------------------------------- 消息与协议
 
-    /** 请求用消息：会话首条 system 之后，临时插入「当前步骤」提示；该提示不落库。 */
-    private List<Map<String, Object>> messagesForModel(AgentRun run) {
-        List<Map<String, Object>> out = new ArrayList<>(run.messages);
+    /** 原文与模型投影分离；计划、工具定义、召回记忆都计入单次输入预算。 */
+    private List<Map<String, Object>> messagesForModel(AgentRun run,
+            List<Map<String, Object>> definitions, List<Map<String, Object>> extraHints) {
+        List<Map<String, Object>> hints = new ArrayList<>(extraHints);
         PlanStep step = run.currentStep();
         if (step != null) {
             String hint = "当前计划步骤 " + step.id() + "：" + step.goal()
                     + (step.tool() == null ? "" : "（建议工具: " + step.tool() + "）");
-            out.add(0, Map.of("role", "system", "content", hint));
+            hints.add(Map.of("role", "system", "content", hint));
         }
-        return out;
+        ContextAssembler.Projection projection = contexts.assemble(
+                run.messages, run.memoryContext, definitions, hints);
+        run.event("context_prepared", "inputEstimate=" + projection.estimatedTokens()
+                + ", droppedHistoryTurns=" + projection.droppedHistoryTurns()
+                + ", compactedToolBatches=" + projection.compactedToolBatches());
+        return projection.messages();
+    }
+
+    private static boolean hasCompletedAnswer(AgentRun run) {
+        RunState state = run.stateEnum();
+        return (state == RunState.SUCCEEDED || state == RunState.EXPIRED) && run.answer != null;
     }
 
     private List<Map<String, Object>> toolDefs(List<ToolSpec> specs) {
@@ -812,6 +865,7 @@ public class AgentRuntime {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", properties.effectiveGateway().model());
         body.put("stream", false);
+        body.put("max_tokens", contexts.outputReserveTokens());
         return body;
     }
 

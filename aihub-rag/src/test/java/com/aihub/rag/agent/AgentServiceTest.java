@@ -1,6 +1,6 @@
 package com.aihub.rag.agent;
 
-import com.aihub.rag.support.TestDatabase;
+import com.aihub.rag.support.TestMemory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
@@ -12,10 +12,12 @@ import java.util.Map;
 
 import com.aihub.rag.chat.GatewayChatClient;
 import com.aihub.rag.config.RagProperties;
+import com.aihub.rag.memory.ConversationMemory;
 import com.aihub.rag.store.InMemoryRagStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 /** 使用模型协议消息作输入，验证工具循环和真实消息历史，而非实现中的内部计数。 */
 class AgentServiceTest {
@@ -24,13 +26,13 @@ class AgentServiceTest {
     private final GatewayChatClient gateway = mock(GatewayChatClient.class);
     private final McpClient mcp = mock(McpClient.class);
     private final InMemoryRagStore store = new InMemoryRagStore();
-    private final ConversationStore memory = new ConversationStore(TestDatabase.records());
+    private final ConversationMemory memory = TestMemory.empty();
     private final String kbId = store.createKb("运维").id();
 
     private AgentService agent(int maxRounds) {
         var properties = new RagProperties(null, null, null, null,
                 new RagProperties.Agent("http://localhost/mcp", true, maxRounds));
-        return new AgentService(properties, gateway, mcp, store, memory, json);
+        return new AgentService(properties, gateway, mcp, store, memory, json, TestMemory.contexts(json));
     }
 
     private JsonNode answer(String content) {
@@ -56,7 +58,9 @@ class AgentServiceTest {
         assertThat(result.trace()).hasSize(1);
         assertThat(result.trace().get(0).tool()).isEqualTo("kb_search");
         verify(mcp).callTool("kb_search", Map.of("query", "水泵", "kbId", kbId));
-        JsonNode tool = requests.get(1).path("messages").path(3);
+        JsonNode tool = java.util.stream.StreamSupport.stream(
+                requests.get(1).path("messages").spliterator(), false)
+                .filter(m -> "tool".equals(m.path("role").asText())).findFirst().orElseThrow();
         assertThat(tool.path("role").asText()).isEqualTo("tool");
         assertThat(tool.path("tool_call_id").asText()).isEqualTo("call-1");
         assertThat(tool.path("content").asText()).contains("检查压力表");
@@ -82,9 +86,11 @@ class AgentServiceTest {
         var result = agent(1).chat(kbId, "巡检", null, null);
         assertThat(result.trace().get(0).resultPreview()).contains("演示数据", "非实时");
         assertThat(requests.get(1).has("tools")).isFalse();
-        var next = memory.load(result.conversationId(), kbId, "刚才说了什么");
-        assertThat(next).anyMatch(m -> "这只是演示巡检数据".equals(m.get("content")));
-        assertThat(next).noneMatch(m -> String.valueOf(m.get("content")).contains("已达工具调用轮次上限"));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Map<String, Object>>> transcript = ArgumentCaptor.forClass(List.class);
+        verify(memory).archive(eq(kbId), eq(result.conversationId()), anyString(), transcript.capture());
+        assertThat(transcript.getValue()).anyMatch(m -> "这只是演示巡检数据".equals(m.get("content")));
+        assertThat(transcript.getValue()).noneMatch(m -> String.valueOf(m.get("content")).contains("已达工具调用轮次上限"));
     }
 
     @Test

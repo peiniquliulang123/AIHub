@@ -3,7 +3,6 @@ package com.aihub.rag.runtime.tools;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -11,7 +10,6 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
@@ -47,24 +45,24 @@ public class TicketStore {
         String key = hasKey(idempotencyKey) ? idempotencyKey : null;
         long createdAt = System.currentTimeMillis();
         GeneratedKeyHolder generated = new GeneratedKeyHolder();
-        try {
-            jdbc.update(connection -> {
-                PreparedStatement statement = connection.prepareStatement(
-                        "INSERT INTO ticket(idempotency_key,title,detail,severity,status,created_at_ms) "
-                                + "VALUES (?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
-                statement.setString(1, key);
-                statement.setString(2, parameters.title());
-                statement.setString(3, parameters.detail());
-                statement.setString(4, parameters.severity());
-                statement.setString(5, "OPEN");
-                statement.setLong(6, createdAt);
-                return statement;
-            }, generated);
-        } catch (DuplicateKeyException duplicate) {
+        int inserted = jdbc.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement(
+                    "INSERT INTO ticket(idempotency_key,title,detail,severity,status,created_at_ms) "
+                            + "VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING", new String[] { "id" });
+            statement.setString(1, key);
+            statement.setString(2, parameters.title());
+            statement.setString(3, parameters.detail());
+            statement.setString(4, parameters.severity());
+            statement.setString(5, "OPEN");
+            statement.setLong(6, createdAt);
+            return statement;
+        }, generated);
+        if (inserted == 0) {
             if (key == null) {
-                throw duplicate;
+                throw new IllegalStateException("工单 ID 冲突，请核查数据库序列");
             }
-            Map<String, Object> existing = findByIdempotencyKey(key).orElseThrow(() -> duplicate);
+            Map<String, Object> existing = findByIdempotencyKey(key)
+                    .orElseThrow(() -> new IllegalStateException("工单幂等记录不可见，请核查数据库结果"));
             requireSameParameters(existing, parameters);
             return existing;
         }
@@ -139,6 +137,6 @@ public class TicketStore {
     }
 
     void clearForTest() {
-        jdbc.execute("TRUNCATE TABLE ticket");
+        jdbc.execute("TRUNCATE TABLE ticket RESTART IDENTITY");
     }
 }

@@ -88,7 +88,8 @@ class RunStoreRecoveryTest {
         TestModels.Scripted model = new TestModels.Scripted(TestModels.text("E203：先复位再观察"));
         ToolRegistry registry = new ToolRegistry(List.of(), List.of(), settings);
         AgentRuntime runtime = new AgentRuntime(afterRestart, model, registry, settings,
-                PROPS, mapper);
+                PROPS, mapper, com.aihub.rag.support.TestMemory.empty(),
+                com.aihub.rag.support.TestMemory.contexts(mapper));
 
         runtime.recover();
         AgentRun reloaded = afterRestart.get(runId);
@@ -118,7 +119,8 @@ class RunStoreRecoveryTest {
 
         FileRunStore reloaded = new FileRunStore(new ObjectMapper(), dir.toString());
         AgentRuntime runtime = new AgentRuntime(reloaded, new TestModels.Scripted(), 
-                new ToolRegistry(List.of(), List.of(), settings), settings, PROPS, mapper);
+                new ToolRegistry(List.of(), List.of(), settings), settings, PROPS, mapper,
+                com.aihub.rag.support.TestMemory.empty(), com.aihub.rag.support.TestMemory.contexts(mapper));
         runtime.recover();
 
         assertEquals(RunState.SUCCEEDED, reloaded.get(done.id).stateEnum());

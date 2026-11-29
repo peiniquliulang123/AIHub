@@ -301,7 +301,8 @@ class WorkflowPersistenceTest {
 
     private JdbcRecordStore fileRecords() {
         JdbcDataSource source = new JdbcDataSource();
-        source.setURL("jdbc:h2:file:" + dir.resolve("workflow") + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE");
+        source.setURL("jdbc:h2:file:" + dir.resolve("workflow")
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH");
         source.setUser("sa");
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(source);
         return new JdbcRecordStore(new JdbcTemplate(source), mapper);

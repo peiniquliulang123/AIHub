@@ -109,7 +109,8 @@ class RuntimeReconciliationHttpTest {
         store = new FileRunStore(mapper, dir.toString());
         model = new TestModels.Scripted(TestModels.text("已根据核实结果完成：" + CONFIRMED_RESULT));
         runtime = new AgentRuntime(store, model, registry, settings,
-                new RagProperties(null, null, null, null, null), mapper);
+                new RagProperties(null, null, null, null, null), mapper,
+                com.aihub.rag.support.TestMemory.empty(), com.aihub.rag.support.TestMemory.contexts(mapper));
         runtime.recoverOnBoot();
         controller = new RuntimeController(runtime, settings, registry, knowledge);
         mvc = MockMvcBuilders.standaloneSetup(controller)

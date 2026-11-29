@@ -1,7 +1,7 @@
 # AIHub：面向 Java 开发者的 Agent 学习与面试指南
 
 > 更新日期：2026-11-29。适合熟悉 Java、准备 AI 应用或 Agent 开发面试，但尚未参与本项目开发的读者。
-> 业务实现依据：本仓库当前 MySQL 持久化版本，延续 W9 Runtime 与 M1 首批可靠性机制。`b17c405` 中的性能与真实模型数据属于持久化改造前的历史基线，不代表当前版本重新测量的结果。
+> 业务实现依据：本仓库当前 PostgreSQL 持久化与三层会话记忆版本，延续 W9 Runtime 与 M1 首批可靠性机制。`b17c405` 中的性能与真实模型数据属于数据库持久化、记忆改造前的历史基线，不代表当前版本重新测量的结果。
 > 阅读目标：能画出调用链、解释关键方法、分析故障窗口、复现代表性测试，并准确说明实现边界。示例消息和时序用于解释机制，不保证真实模型每次选择相同路径。
 
 ## 阅读方法与导航
@@ -37,7 +37,7 @@
 
 AIHub 是一个使用 Java 17 和 Spring Boot 3 开发的 AI 应用平台：把文档接成可检索知识库，通过大模型回答问题或选择工具完成任务，并用运行状态、审批、预算和检查点控制执行过程。
 
-项目调用已有模型，主要工程工作发生在检索、工具执行、状态管理和可靠性上。运维手册、静态巡检和示例工单用于展示业务链路，不代表实际企业部署或实时设备数据；当前工单记录和幂等凭证保存到 MySQL。
+项目调用已有模型，主要工程工作发生在检索、工具执行、状态管理和可靠性上。运维手册、静态巡检和示例工单用于展示业务链路，不代表实际企业部署或实时设备数据；当前工单记录和幂等凭证保存到 PostgreSQL。
 
 ### 1.2 两个服务的职责
 
@@ -49,13 +49,13 @@ AIHub 是一个使用 Java 17 和 Spring Boot 3 开发的 AI 应用平台：把�
 ```mermaid
 flowchart TD
     U["管理台 / HTTP 客户端"] --> R["aihub-rag：业务入口"]
-    R --> I["MySQL：元数据 / 原始资料 / 向量 / 会话 / 工单"]
+    R --> I["PostgreSQL：元数据 / 原始资料 / 向量 / 会话 / 工单"]
     R --> K["Lucene：磁盘关键词索引"]
     R --> E["Embedding / Rerank 接口"]
     R --> G["aihub-gateway：聊天模型访问"]
     G --> L["大模型：生成内容与选择工具"]
     R --> T["本地工具 / MCP 工具"]
-    R --> F["MySQL：Runtime / 工作流 / 评测检查点"]
+    R --> F["PostgreSQL：Runtime / 工作流 / 评测检查点"]
 ```
 
 聊天生成和 Function Calling 经过网关；Embedding 与 Rerank 当前直接调用模型服务。Runtime 对模型的调用路径是 `GatewayChatModel → GatewayChatClient → aihub-gateway`。
@@ -64,21 +64,22 @@ flowchart TD
 
 | 数据 | 当前所有者与介质 | 重启后的情况 |
 |---|---|---|
-| 知识库、文档、切片元数据 | `JdbcRagStore`，MySQL | 从已提交记录继续查询 |
-| 上传的原始文本或文件 | `document_source`，MySQL | 中断入库标记 FAILED，可用原资料显式 retry |
-| 向量 | `JdbcVectorStore`，MySQL；查询时精确余弦排序 | 无需再次向量化即可检索已发布资料 |
-| 关键词索引 | Lucene `FSDirectory`，磁盘派生索引 | 启动时根据 MySQL 中 READY 切片重建 |
-| 同步 Agent 会话 | `ConversationStore → JdbcRecordStore`，MySQL | 按原 conversationId 加载已保存的完整轮次窗口 |
-| 工作流运行、节点、上下文和事件 | `WorkflowEngine → JdbcRecordStore`，MySQL | 未结束运行标记 INTERRUPTED，显式 resume |
-| Runtime 运行与事件 | `JdbcRunStore → JdbcRecordStore`，MySQL | 加载检查点，再由 Runtime 分类与显式恢复 |
-| 工单及业务幂等凭证 | `TicketStore`，MySQL 同一行保存与唯一约束 | 重启后可按幂等键只读核实 |
-| 评测数据集与报告 | `EvalStore → JdbcRecordStore`，MySQL | 已完成产物保留；进行中作业标记 FAILED，需重新发起 |
+| 知识库、文档、切片元数据 | `JdbcRagStore`，PostgreSQL | 从已提交记录继续查询 |
+| 上传的原始文本或文件 | `document_source`，PostgreSQL | 中断入库标记 FAILED，可用原资料显式 retry |
+| 向量 | `JdbcVectorStore`，PostgreSQL；查询时精确余弦排序 | 无需再次向量化即可检索已发布资料 |
+| 关键词索引 | Lucene `FSDirectory`，磁盘派生索引 | 启动时根据 PostgreSQL 中 READY 切片重建 |
+| 两个 Agent 入口的完整会话 | `ConversationMemory`，PostgreSQL `conversation_turn` | 按 turnId 幂等追加已完成原文；同一 conversationId 可继续对话 |
+| 滚动摘要与长期事实 | `ConversationMemory`，PostgreSQL `conversation_memory / conversation_fact` | 加载摘要水位及带来源事实，按当前问题召回 |
+| 工作流运行、节点、上下文和事件 | `WorkflowEngine → JdbcRecordStore`，PostgreSQL | 未结束运行标记 INTERRUPTED，显式 resume |
+| Runtime 运行与事件 | `JdbcRunStore → JdbcRecordStore`，PostgreSQL | 加载检查点，再由 Runtime 分类与显式恢复 |
+| 工单及业务幂等凭证 | `TicketStore`，PostgreSQL 同一行保存与唯一约束 | 重启后可按幂等键只读核实 |
+| 评测数据集与报告 | `EvalStore → JdbcRecordStore`，PostgreSQL | 已完成产物保留；进行中作业标记 FAILED，需重新发起 |
 | 答案语义缓存 | `InMemorySemanticCache`，内存 | 缓存失效，后续问答按正常链路重新生成 |
 | 网关用量 | 后台写 JSONL | 已写入且保存的日志文件可保留 |
 
-MySQL 是业务数据与运行检查点的持久来源，进程内映射主要保留执行对象和锁，Lucene 是可从 READY 资料重建的派生索引。现有 Compose 为 MySQL、RAG 数据目录和用量日志配置命名卷；普通容器重建保留这些卷，删除卷或更换数据库则是不同的数据生命周期。
+PostgreSQL 是业务数据与运行检查点的持久来源，进程内映射主要保留执行对象和锁，Lucene 是可从 READY 资料重建的派生索引。现有 Compose 为 PostgreSQL、RAG 数据目录和用量日志配置命名卷；普通容器重建保留这些卷，删除卷或更换数据库则是不同的数据生命周期。
 
-旧 Runtime JSON 文件只在缺少对应 SQL 记录时导入，原文件保留，已有 SQL 记录优先；它们不再是生产检查点的写入目标。同步会话持久化也不意味着未完成的方法调用能续跑，进行中任务的恢复仍由 Runtime 管理。
+旧 Runtime JSON 文件只在缺少对应 SQL 记录时导入，原文件保留，已有 SQL 记录优先；它们不再是生产检查点的写入目标。会话原文记录已完成的用户轮次；未完成的工具、审批及未知写入仍由 Runtime 检查点管理。
 
 架构核对入口：[根 POM](../../pom.xml)、[Compose](../../compose.yaml)、[JdbcRunStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/JdbcRunStore.java)、[持久化存储设计](../design/持久化存储.md)。
 
@@ -129,7 +130,7 @@ sequenceDiagram
     participant U as 用户
     participant A as RuntimeController
     participant R as AgentRuntime
-    participant S as JdbcRunStore / MySQL
+    participant S as JdbcRunStore / PostgreSQL
     participant M as 聊天模型（经网关）
     participant T as 工具
     U->>A: POST /v1/runtime/runs
@@ -168,24 +169,25 @@ sequenceDiagram
 <a id="agent-loop"></a>
 ## 4. 从同步 Agent 循环读起
 
-主要文件：[AgentService](../../aihub-rag/src/main/java/com/aihub/rag/agent/AgentService.java)、[ConversationStore](../../aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java)。
+主要文件：[AgentService](../../aihub-rag/src/main/java/com/aihub/rag/agent/AgentService.java)、[ConversationMemory](../../aihub-rag/src/main/java/com/aihub/rag/memory/ConversationMemory.java)、[ContextAssembler](../../aihub-rag/src/main/java/com/aihub/rag/memory/ContextAssembler.java)。
 
 ### 4.1 先抓住 `AgentService.chat`
 
 下面是对应实际控制结构的伪代码，省略 HTTP 请求构造和日志：
 
 ```text
-加载会话，追加本轮用户问题
+按 kbId + conversationId 获取历史、摘要和相关长期事实的快照
+新建只包含当前 system 与用户问题的本轮原文
 准备工具定义
 重复最多 maxRounds 轮：
-    请求模型
+    用 ContextAssembler 组装有界模型输入，再请求模型
     如果返回 tool_calls：
         保留 assistant 原始调用消息
         逐个执行工具
         将结果按 tool_call_id 追加为 tool 消息
         进入下一轮
     否则：
-        保存最终回答与会话
+        幂等追加完整本轮原文，尝试维护摘要和长期事实
         返回
 轮次耗尽：去掉 tools，再请求一次模型收尾
 ```
@@ -227,21 +229,33 @@ sequenceDiagram
 
 保存 assistant 消息的原因是保留“模型提出了什么”。保存 tool 消息的原因是向下一轮提供“应用实际观察到了什么”。二者通过调用 ID 关联。
 
-### 4.3 会话记忆的实现与限制
+### 4.3 三层会话记忆：原文、摘要与长期事实
 
-同步入口用 `conversationId` 从 MySQL 找到已保存的历史消息，追加用户消息后继续请求模型。`ConversationStore` 的窗口目标是除 system 外约 14 条消息，但会沿用户轮次边界裁剪，保留完整的调用及结果。
+`/v1/agent/chat` 和 `/v1/runtime/runs` 共同使用 `ConversationMemory`，以 `kbId + conversationId` 限定记忆范围。同一个 conversationId 不能绑定另一个知识库。新请求没有会话 ID 时生成新 ID，调用方保存响应中的 conversationId 才能继续同一会话。当前没有 userId，长期记忆不会自动跨不同会话分享。
 
-如果一个用户轮次本身就包含很多工具消息，为保持协议完整，窗口可能超过 14 条。因此它是软窗口，也没有按实际 Token 限制输入。
+| 层次 | 保存内容 | 新一轮怎样使用 |
+|---|---|---|
+| 完整原文 | `conversation_turn` 追加本轮 user、assistant、全部 tool_calls 与完整工具结果；turnId 唯一且重复归档幂等 | 默认选最近 6 个已完成轮次作为候选历史；数据库原文不随模型窗口裁剪 |
+| 滚动摘要 | `conversation_memory.summary` 与 `summary_through` 水位 | 维护调用结合旧摘要及尚未处理的用户问题、最终答案产生新摘要；水位表示已经处理到哪一轮，不代表原文被删除 |
+| 长期事实 | `conversation_fact` 保存逻辑 key、value、用户原文证据、来源 turnId/sequence、向量及模型指纹 | 以本轮问题做语义召回；默认最多 4 条，Embedding 不可用时按词面相关性降级 |
 
-这个实现只属于同步 Agent。Runtime 中的 `conversationId` 当前只是随运行保存的字段，提交任务仍创建新的消息列表，没有通过它自动加载旧 run 的会话，也没有复用这里的窗口裁剪。
+例如用户先说“我熟悉 Java，准备 Agent 面试”，经过多轮其他问题后再问“按我的技术背景解释”，最近历史可能已不包含原句。若维护成功提取该事实，长期召回仍可带着证据和来源把它补回。这里应检查实际召回结果；不能把模型可能提取的内容当成保证必记住的内容。
 
-对应测试：[ConversationStoreTest](../../aihub-rag/src/test/java/com/aihub/rag/agent/ConversationStoreTest.java)。重点读 `oldTurnsAreRemovedAtUserBoundaryWithToolPairsIntact` 和 `aLongSingleTurnIsNeverCutThroughItsToolCalls`。
+维护至多发起一次有输入、输出和超时上限的模型请求，只接受证据确实出现在用户原文、value 又确实出现在证据中的自动事实。工具和 assistant 的陈述不会自动成为用户事实。相同逻辑 key 的新来源可更新旧值；手动增改和删除有水位保护，避免迟到的旧维护覆盖修改或复活已删项。删除事实保留原始聊天，也不撤回已提交 run 的记忆快照，不能当作彻底删除个人信息。
+
+Runtime 提交时把历史、摘要与召回事实放入 `AgentRun.memoryContext` 并随检查点持久化；恢复继续使用原快照，运行途中不会不断拼入其他并发请求的新历史。本轮 `messages` 只保存自己的问题、调用和结果，避免每次归档都复制整个会话。并发轮次按独立 turnId 追加，不再用整份会话 `load → save` 覆盖，解决了旧的丢更新问题；并发启动的请求仍可能互相看不到尚未完成的回答。
+
+成功或有答案的 EXPIRED 运行先提交终态检查点，再按 runId 幂等归档本轮。归档间隙崩溃可在下次启动从已提交终态补齐；启动不重放工具，也不自动调用模型维护。摘要/事实维护失败保留原文与待处理水位，不丢已完成答案；可在下一轮完成时或显式维护接口重试。
+
+记忆帮助模型理解背景，不构成工具、写入或审批授权。原文、摘要和事实的作用还应区分于 RAG：RAG 检索知识库资料，长期会话事实主要记录当前会话中的用户偏好与明确陈述。
+
+对应测试：[ConversationMemoryTest](../../aihub-rag/src/test/java/com/aihub/rag/memory/ConversationMemoryTest.java)、[ConversationMemoryControllerTest](../../aihub-rag/src/test/java/com/aihub/rag/memory/ConversationMemoryControllerTest.java)、[ContextAssemblerTest](../../aihub-rag/src/test/java/com/aihub/rag/memory/ContextAssemblerTest.java)。存储、接口与限制见 [记忆与上下文设计](../design/记忆与上下文设计.md)。
 
 ### 4.4 为什么继续引入 Runtime
 
 同步循环能够展示工具调用，并在一轮结束时持久化会话，但请求执行期间仍缺少一个独立、逐步保存的任务对象。审批、取消、恢复和过程查询需要明确的运行生命周期。
 
-Runtime 保留消息循环的原理，将进度交给 `AgentRun` 和 `RunStore` 管理。两个入口目前共存；新能力集中在 Runtime，不能把同步入口的记忆能力与 Runtime 的恢复能力拼成一个并不存在的入口。
+Runtime 保留消息循环的原理，将进度交给 `AgentRun` 和 `RunStore` 管理。两个入口共享记忆与上下文组装，执行生命周期仍不同：只有 Runtime 提供逐步检查点、写工具审批及显式恢复。
 
 <a id="runtime"></a>
 ## 5. Runtime：状态、对象与关键方法
@@ -252,8 +266,9 @@ Runtime 保留消息循环的原理，将进度交给 `AgentRun` 和 `RunStore` 
 
 | 字段 | 作用 | 为什么需要它 |
 |---|---|---|
-| `id / kbId / question` | 运行身份、资料范围和用户任务 | 查询、工具上下文和恢复入口 |
-| `messages` | 模型消息与工具结果 | 从已有观察继续执行 |
+| `id / kbId / conversationId / question` | 运行身份、资料范围、会话与用户任务 | 查询、继续会话、工具上下文和恢复入口 |
+| `messages` | 本轮原始问题、模型消息与完整工具结果 | 从已有观察继续执行，保留未经上下文压缩的轨迹 |
+| `memoryContext` | 提交时的历史、摘要和长期召回事实快照 | 重启恢复仍使用同一背景，避免被其他并发会话轮次改变 |
 | `plan` | 结构化计划 | 提示当前目标、展示进度 |
 | `pendingApprovals` | 尚待决策的调用 ID | 未授权调用不能因恢复而被执行 |
 | `pendingResults` | 已获得但尚未整批回填的结果 | 保持工具批次完整 |
@@ -300,11 +315,11 @@ RuntimeController.submit
 
 `approve` 和 `resume` 使用 `tryLock`，忙时抛出状态错误供 HTTP 层返回冲突，调用方需要稍后重试。取消通过标记在步骤边界生效。
 
-这把锁只对当前进程内的对象有效。多个实例同时读取同一数据库时，没有分布式租约阻止它们分别驱动同一个 run；改为 MySQL 不会自动获得跨实例执行所有权。
+这把锁只对当前进程内的对象有效。多个实例同时读取同一数据库时，没有分布式租约阻止它们分别驱动同一个 run；改为 PostgreSQL 不会自动获得跨实例执行所有权。
 
 ### 5.5 API 快照与完整运行对象
 
-Controller 返回 `RunView`，不直接返回含完整 messages 的 `AgentRun`，以减少大量工具输出和内部提示词向普通查询暴露。待核实调用仍会包含核查所需参数。
+Controller 返回 `RunView`，其中包含用于继续会话的 conversationId，不直接返回含完整 messages 与 memoryContext 的 `AgentRun`，以减少大量工具输出和内部提示词向普通查询暴露。待核实调用仍会包含核查所需参数。
 
 这是一层输出裁剪，不等于已经建立用户级资源授权。当前接口没有完整的“哪个用户能查看或审批哪个 run”的归属模型。
 
@@ -332,7 +347,7 @@ public interface RuntimeTool {
 
 `ToolContext` 传递运行 ID、知识库 ID、幂等键。工具接收业务上下文，不直接获得整个 `AgentRun`；运行状态和消息提交由 Runtime 集中负责。
 
-内置工具包括 `calculator`、`kb_search`、`search_tickets` 和 `create_ticket`。其中创建工单会提交 MySQL 业务记录，并声明 `sideEffect=true`。
+内置工具包括 `calculator`、`kb_search`、`search_tickets` 和 `create_ticket`。其中创建工单会提交 PostgreSQL 业务记录，并声明 `sideEffect=true`。
 
 ### 6.2 工具定义怎样进入模型请求
 
@@ -551,7 +566,7 @@ UNKNOWN：写入可能发生，当前无法确认
 
 ### 9.7 SQL 检查点与旧文件导入的保证范围
 
-[JdbcRunStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/JdbcRunStore.java) 通过 [JdbcRecordStore](../../aihub-rag/src/main/java/com/aihub/rag/store/JdbcRecordStore.java) 把完整运行 JSON 保存到 MySQL。单次检查点是一行记录的原子提交；提交失败向 Runtime 传播，不回退成只写内存或本地文件。缓存保留当前进程内同一 run 的对象身份与互斥锁。
+[JdbcRunStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/JdbcRunStore.java) 通过 [JdbcRecordStore](../../aihub-rag/src/main/java/com/aihub/rag/store/JdbcRecordStore.java) 把完整运行 JSON 保存到 PostgreSQL。单次检查点是一行记录的原子提交；提交失败向 Runtime 传播，不回退成只写内存或本地文件。缓存保留当前进程内同一 run 的对象身份与互斥锁。
 
 本地工单与幂等键也已持久化，因此重建 `TicketStore` 后仍可查询同一次调用的结果。不过，保存意图、创建工单、保存运行结果仍是不同 SQL 提交，当前没有把它们绑定成一个事务。写入与结果之间的未知窗口仍需核实，外部工具的保证也取决于对方契约；没有跨系统 exactly-once 或多实例租约。
 
@@ -559,7 +574,7 @@ UNKNOWN：写入可能发生，当前无法确认
 
 [FileRunStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/FileRunStore.java) 保留为旧机制测试实现，不再注册为生产存储。旧测试 `repeatedResumeDoesNotDuplicateWrite` 仍验证文件窗口；新版 [JdbcRunStoreTest](../../aihub-rag/src/test/java/com/aihub/rag/runtime/JdbcRunStoreTest.java) 同时重建 SQL 运行存储和工单存储，验证只读核实不会再次创建工单。
 
-数据库本身的断电持久性取决于 MySQL 提交和服务器配置。应用没有另外建立独立的可靠事件日志，也不能仅凭一项重启测试声称所有崩溃、所有事件都不丢。
+数据库本身的断电持久性取决于 PostgreSQL 提交和服务器配置。应用没有另外建立独立的可靠事件日志，也不能仅凭一项重启测试声称所有崩溃、所有事件都不丢。
 
 ### 9.8 阅读一个反例测试的方法
 
@@ -588,22 +603,26 @@ UNKNOWN：写入可能发生，当前无法确认
 |---|---|---|
 | 模型调用次数 | 多轮循环过长 | 包含规划；收尾可能再多一次 |
 | 工具调用次数 | 反复执行或单轮调用过多 | 按批次边界检查，可能超出一批 |
-| Token 估算 | 上下文和调用消耗增长 | 按序列化字符数 / 4 粗估，不是账单 |
+| 累计 Token 估算 | 一次任务多次调用的估算消耗增长 | 按各次请求与响应的序列化字符数 / 4 粗估累计，不是单次窗口上限或账单 |
 | 墙钟总时长 | 少量但很慢的步骤 | 边界检查，不能立即打断长时间远端调用 |
 
 默认值由 [RuntimeSettings](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RuntimeSettings.java) 给出：8 次模型、8 次工具、16000 估算 Token、120000ms。检查主要发生在 `acting` 开始处；规划和旧批次恢复不构成严格的统一费用硬门禁。
 
 耗尽后 `wrapUp` 去掉工具定义，让模型根据已有信息收尾，最后标记 EXPIRED。收尾调用失败会记录错误，所以“强制收尾”也不能保证远端必定返回有效答案。
 
-当前 YAML 和 Runtime 读取者已经统一使用 `aihub.runtime.*`。实验可使用 `--aihub.runtime.max-model-calls=...` 等实际键，通过 API 返回的 budget 核对；`store-dir` 是旧文件导入目录，当前检查点数据源由 `spring.datasource.*` 或对应 `AIHUB_MYSQL_*` 环境变量配置。
+当前 YAML 和 Runtime 读取者已经统一使用 `aihub.runtime.*`。实验可使用 `--aihub.runtime.max-model-calls=...` 等实际键，通过 API 返回的 budget 核对；`store-dir` 是旧文件导入目录，当前检查点数据源由 `spring.datasource.*` 或对应 `AIHUB_POSTGRES_*` 环境变量配置。
 
-### 10.3 保存消息与管理上下文是两件事
+### 10.3 原文保存、单次上下文与累计预算是三件事
 
-保存消息使恢复时保留既有观察，但消息不断增长会增加输入成本，也可能超过模型上下文窗口。
+原文负责恢复与追溯，所以完整写入数据库；模型输入负责本次推理，所以由两个入口共用的 `ContextAssembler` 投影。它把可信 system 和当前计划提示、摘要/长期事实、最近完整历史轮、本轮原文组装起来，工具 schema 也计入预算。摘要和事实放在明确标注的 user 数据消息中，旧历史里的 system 提示不继承。
 
-Runtime 当前没有复用同步 Agent 的会话裁剪，没有滚动摘要或长期记忆。预算累计的是估算消耗，也不会主动把 messages 压缩到模型能接受的长度。
+默认上下文配置为 `context-window-tokens=32768`、`output-reserve-tokens=4096`，可用于输入的预算是二者之差；每次请求还用 `max_tokens` 限制输出。这里的输入计数采用序列化 messages/tools 的 **UTF-8 字节数加封装余量**作保守估算，并非 Qwen 的精确 tokenizer，也不是供应商 usage。
 
-如果面试讨论后续改进，可以提出按完整工具批次裁剪、保留关键业务事实、摘要历史观察，并用任务集检验信息丢失。需要明确这些属于设计建议，当前没有落地。
+超预算时依次处理：先缩短很长的工具结果文本，再淘汰最早的完整历史轮，接着整批移除本轮较早且已闭合的 `assistant.tool_calls + 全部 tool 结果`；最后可缩短摘要、事实及剩余工具文本。最新工具批次的调用及结果 ID 保留完整，文本截短和本轮批次省略会标记，原文始终不改；当前用户问题和工具 schema 不暗中裁剪，仍放不下就报明确错误。
+
+例如同一轮查询十次工具，不能为了凑长度从第五条 tool 结果开始保留。应保留合法配对的一批或多批结果；被省略的完整原文仍在会话/检查点里。压缩保持协议合法，不代表保留了全部业务信息；精确 token 校准与摘要、召回的信息损失评测仍需继续。
+
+这套单次输入边界独立于 `RuntimeSettings.maxTokens`：后者仍按字符数 / 4 累计任务估算消耗，用来控制多轮运行。记忆维护是有独立输入/输出/超时上限的附加请求，经过网关，但不计入 run 的 modelCalls/tokensEstimated；核对成本应结合网关实际 usage。两种估算都不能直接当作供应商费用硬限额。
 
 ### 10.4 取消的可观察语义
 
@@ -613,7 +632,7 @@ Runtime 当前没有复用同步 Agent 的会话裁剪，没有滚动摘要或�
 
 ### 10.5 SSE 事件重放与流式生成
 
-Runtime 事件使用递增序号，接口支持 `after` 和 `Last-Event-ID`，重连时读取序号更大的事件。事件随 run 的 JSON 检查点提交到 MySQL，持久程度继承该检查点的提交边界。
+Runtime 事件使用递增序号，接口支持 `after` 和 `Last-Event-ID`，重连时读取序号更大的事件。事件随 run 的 JSON 检查点提交到 PostgreSQL，持久程度继承该检查点的提交边界。
 
 Runtime 的模型调用使用 `stream=false`。它通过 SSE 展示状态与工具轨迹，不能据此声称模型答案在这里逐 Token 生成。知识库问答的生成 SSE 是另一条链路。
 
@@ -635,9 +654,9 @@ UPLOADED → PARSING → CHUNKING → EMBEDDING → INDEXING → READY
 
 切片太大增加无关内容和输入成本，太小容易丢上下文。标题路径提供小节信息，但没有实现完整的“检索子块、回填父块”结构，也没有 PDF 页码级引用。
 
-Embedding 默认使用 1024 维向量。[JdbcVectorStore](../../aihub-rag/src/main/java/com/aihub/rag/search/JdbcVectorStore.java) 将向量存入 MySQL；查询时读取该知识库 READY 文档的向量，在 Java 中计算余弦，再排序取前 K。计算约为 `O(N×D)`，另有 `O(N log N)` 排序及数据库读取开销。持久化改变了数据生命周期，没有引入 HNSW、Milvus 或数据库 ANN 检索。
+Embedding 默认使用 1024 维向量。[JdbcVectorStore](../../aihub-rag/src/main/java/com/aihub/rag/search/JdbcVectorStore.java) 将向量以 JSON 文本存入 PostgreSQL；查询时读取该知识库 READY 文档的向量，在 Java 中计算余弦，再排序取前 K。长期事实也采用 JSON 文本与 Java 余弦排序，但限定在当前会话、默认最多 200 个有效事实。两者都没有使用 pgvector、HNSW、Milvus 或数据库 ANN 检索。知识库查询计算约为 `O(N×D)`，另有 `O(N log N)` 排序及数据库读取开销。
 
-[JdbcRagStore](../../aihub-rag/src/main/java/com/aihub/rag/store/JdbcRagStore.java) 将元数据、切片和资料 revision 保存到 MySQL，相关元数据变更与 revision 在同一事务内提交；原始上传先保存为 `document_source`，再提交进程内异步入库任务。向量、关键词索引和最终 READY 状态仍分步更新，没有覆盖 MySQL 与 Lucene 的统一事务。检索只允许 READY 文档提供资料，启动时根据 READY 切片重建磁盘 Lucene 索引。
+[JdbcRagStore](../../aihub-rag/src/main/java/com/aihub/rag/store/JdbcRagStore.java) 将元数据、切片和资料 revision 保存到 PostgreSQL，相关元数据变更与 revision 在同一事务内提交；原始上传先保存为 `document_source`，再提交进程内异步入库任务。向量、关键词索引和最终 READY 状态仍分步更新，没有覆盖 PostgreSQL 与 Lucene 的统一事务。检索只允许 READY 文档提供资料，启动时根据 READY 切片重建磁盘 Lucene 索引。
 
 服务重启后，未完成入库标记为 FAILED，保留原始文本或文件。使用 `POST /v1/kb/{kbId}/documents/{docId}/retry` 可以保持原 docId，显式重新处理已保存资料；当前不自动重跑模型调用，也没有持久消息队列。没有成功保存原资料的请求仍需要重新上传。
 
@@ -646,7 +665,7 @@ Embedding 默认使用 1024 维向量。[JdbcVectorStore](../../aihub-rag/src/ma
 核心文件：[RagChatService](../../aihub-rag/src/main/java/com/aihub/rag/chat/RagChatService.java)、[KeywordSearcher](../../aihub-rag/src/main/java/com/aihub/rag/search/KeywordSearcher.java)、[RrfMerger](../../aihub-rag/src/main/java/com/aihub/rag/search/RrfMerger.java)。
 
 ```text
-问题向量 → MySQL 向量读取与余弦召回 ─┐
+问题向量 → PostgreSQL 向量读取与余弦召回 ─┐
                         ├→ RRF → 可选精排 → 来源与提示词 → 网关生成
 问题分词 → Lucene BM25 ──┘
 ```
@@ -723,7 +742,7 @@ RAG 客户端要求上游流出现 `[DONE]` 才正常返回，完整生成后才
 
 `cancel(true)` 是中断请求，任务可能继续返回。worker 只返回计算结果，协调线程决定是否提交，因此迟到返回不能按正常成功路径覆盖输出。这个保证不撤销工具已产生的外部副作用，也不约束任意插件直接修改共享状态。
 
-工作流将 DSL、输入、执行上下文、节点状态与输出、尝试次数和事件保存到 MySQL。进程重启后，原 RUNNING 运行标记为 INTERRUPTED，等待显式 `POST /v1/workflow/runs/{runId}/resume`；恢复保留已成功输出，重置其他节点并重算分支，不自动重跑。
+工作流将 DSL、输入、执行上下文、节点状态与输出、尝试次数和事件保存到 PostgreSQL。进程重启后，原 RUNNING 运行标记为 INTERRUPTED，等待显式 `POST /v1/workflow/runs/{runId}/resume`；恢复保留已成功输出，重置其他节点并重算分支，不自动重跑。
 
 恢复前重新读取 SQL 检查点，避免用陈旧内存覆盖可能已成功提交的结果；最终状态在对应检查点成功提交后才对查询者发布。节点仍需只读或业务幂等，因为节点外部副作用与运行检查点没有共同事务。
 
@@ -770,7 +789,7 @@ RAG 客户端要求上游流出现 `[DONE]` 才正常返回，完整生成后才
 
 ### 13.2 已有真实 Qwen 样本应该怎样介绍
 
-已提交的 [评测说明](../evaluation/README.md)、[固定任务集](../evaluation/agent-tasks.json) 和 [逐题结果](../evaluation/runs/2026-11-29-agent/agent.json) 记录了一次真实 `qwen-plus` 实验。这是 MySQL 改造前的历史基线，使用当时的业务存储和文件检查点，不是当前持久化版本的重新测量：
+已提交的 [评测说明](../evaluation/README.md)、[固定任务集](../evaluation/agent-tasks.json) 和 [逐题结果](../evaluation/runs/2026-11-29-agent/agent.json) 记录了一次真实 `qwen-plus` 实验。这是数据库持久化与记忆改造前的历史基线，使用当时的业务存储和文件检查点，不是当前持久化版本的重新测量：
 
 | 条件或结果 | 记录内容 |
 |---|---|
@@ -786,7 +805,7 @@ RAG 客户端要求上游流出现 `[DONE]` 才正常返回，完整生成后才
 
 已注册工具调用的参数错误为 0/20；另外有 2 次未知工具请求，不能合并表述为“工具调用零错误”。这组实验衡量指定工具指令下的执行与审批交互，尚不能证明开放任务的自主工具选择能力。
 
-本指南保留原始结果，没有重新调用模型或修改任务标准。评测说明中的调度与缓存性能数字同样属于当时受控依赖和存储条件下的历史观察；MySQL 的网络、事务和索引重建成本需要在当前版本另测，不能直接继承旧延迟与吞吐结论。
+本指南保留原始结果，没有重新调用模型或修改任务标准。评测说明中的调度与缓存性能数字同样属于当时受控依赖和存储条件下的历史观察；PostgreSQL 的网络、事务和索引重建成本需要在当前版本另测，不能直接继承旧延迟与吞吐结论。
 
 ### 13.3 一个 Agent 任务怎样判定通过
 
@@ -810,6 +829,10 @@ RAG 客户端要求上游流出现 `[DONE]` 才正常返回，完整生成后才
 mvn -B -ntp -pl aihub-rag \
   -Dtest=AgentRuntimeTest,RuntimeIdempotencyTest,JdbcRunStoreTest test
 
+# 记忆与上下文：原文、摘要水位、事实召回、管理 API、工具批次压缩。
+mvn -B -ntp -pl aihub-rag \
+  -Dtest=ConversationMemoryTest,ConversationMemoryControllerTest,ContextAssemblerTest test
+
 # 精读未知写入窗口时，单独运行这一例。
 mvn -B -ntp -pl aihub-rag \
   '-Dtest=JdbcRunStoreTest#unknownWriteRecoversFromDurableTicketAfterBothStoresRestartWithoutReexecuting' test
@@ -822,7 +845,7 @@ mvn -B -ntp -pl aihub-rag \
 mvn -B -ntp verify
 ```
 
-默认测试采用隔离的 H2 MySQL 兼容模式，不要求真实模型 Key；它用于机制和 JDBC 回归，实际 MySQL 部署与重启仍要单独验收。运行结果以本机实际输出为准。测试成功后回到源码，看它到底保留了哪些对象、从哪里重新加载、断言了什么，不把用例名字当成保证范围。测试与真实 MySQL 验证的使用方式见 [持久化存储设计](../design/持久化存储.md)。
+默认测试采用隔离的 H2 PostgreSQL 兼容模式，不要求真实模型 Key；它用于机制和 JDBC 回归，实际 PostgreSQL 部署与重启仍要单独验收。运行结果以本机实际输出为准。测试成功后回到源码，看它到底保留了哪些对象、从哪里重新加载、断言了什么，不把用例名字当成保证范围。测试与真实 PostgreSQL 验证的使用方式见 [持久化存储设计](../design/持久化存储.md)。
 
 ### 14.2 在测试中设置断点
 
@@ -839,7 +862,7 @@ mvn -B -ntp verify
 
 ### 14.3 用 HTTP 观察一次任务
 
-先按 [README 快速开始](../../README.md#-快速开始) 配置 `.env` 并启动 Compose。当前应用依赖 MySQL 服务；模型任务会产生 API 调用。计算和示例工单任务不要求先向量化文档，但仍要有已创建的知识库 ID。
+先按 [README 快速开始](../../README.md#-快速开始) 配置 `.env` 并启动 Compose。当前应用依赖 PostgreSQL 服务；模型任务会产生 API 调用。计算和示例工单任务不要求先向量化文档，但仍要有已创建的知识库 ID。
 
 以下命令用于 macOS/Linux 的 shell。终端中的 `AIHUB_API_KEY` 应与 `.env` 的本地平台 Key 一致；它是平台入站 Key，模型供应商 Key 由服务环境配置。
 
@@ -897,17 +920,34 @@ curl --fail-with-body -sS \
   --data '{"toolCallId":"<实际调用ID>","approved":false,"note":"本次练习拒绝写入"}'
 ```
 
-观察拒绝工具结果和最终回答；批准练习会创建 MySQL 工单，应结合 `ticket` 表、检查点或调试器核对实际记录。不要假设每次模型都会按示例调用；它偏离时保存轨迹，判断是模型选择、配置还是执行器行为。
+观察拒绝工具结果和最终回答；批准练习会创建 PostgreSQL 工单，应结合 `ticket` 表、检查点或调试器核对实际记录。不要假设每次模型都会按示例调用；它偏离时保存轨迹，判断是模型选择、配置还是执行器行为。
 
 检索练习再上传 [运维知识样例](../sample/运维知识样例.md)，等待 READY 后提交 E203 问题，比较普通 RAG 与通过 Agent 工具检索时的轨迹。
 
 ### 14.4 三个必须亲自解释的反例
 
-1. **写入成功后结果保存失败**：运行 `JdbcRunStoreTest.unknownWriteRecoversFromDurableTicketAfterBothStoresRestartWithoutReexecuting`。画出 MySQL 中运行检查点和工单分别提交的内容，解释为什么重建两类存储后只查询原结果，工单仍只有一条；再与旧文件窗口测试 `repeatedResumeDoesNotDuplicateWrite` 对照。
+1. **写入成功后结果保存失败**：运行 `JdbcRunStoreTest.unknownWriteRecoversFromDurableTicketAfterBothStoresRestartWithoutReexecuting`。画出 PostgreSQL 中运行检查点和工单分别提交的内容，解释为什么重建两类存储后只查询原结果，工单仍只有一条；再与旧文件窗口测试 `repeatedResumeDoesNotDuplicateWrite` 对照。
 2. **并行结果乱序**：阅读 `parallelToolCallsKeepOrderAndPairing`。分别列出调用顺序、实际完成可能顺序、最终消息顺序。
 3. **Future 完成但已超过自身 deadline**：运行 `completedSiblingStillFailsWhenItFinishedAfterItsOwnDeadline`。解释为什么后来读到已完成 Future 仍判失败。
 
-真实进程重启验证与测试中的重建对象不是同一实验。需要另外确认 MySQL 数据卷、连接配置、工具来源和授权策略是否保留，再验证资料检索、会话、工单、运行状态与事件是否仍可查询。中断入库通过原资料 retry，工作流与 Runtime 分别按自己的状态接口显式恢复；已完成评测保留，进行中评测标记失败后重新发起。
+真实进程重启验证与测试中的重建对象不是同一实验。需要另外确认 PostgreSQL 数据卷、连接配置、工具来源和授权策略是否保留，再验证资料检索、会话、工单、运行状态与事件是否仍可查询。中断入库通过原资料 retry，工作流与 Runtime 分别按自己的状态接口显式恢复；已完成评测保留，进行中评测标记失败后重新发起。
+
+### 14.5 亲自检查记忆，而不只相信回答
+
+先通过一个 Agent 入口说明自己的 Java 背景，保存响应中的 conversationId。等待本轮结束，再查看会话状态、原文和长期事实；`pendingTurns` 大于零或 `maintenanceError` 非空时，不能假设维护已经成功。继续使用同一 ID 提问，检查新 run 的输入投影是否包含相关事实，再比较换一个会话 ID 后的结果。
+
+管理接口统一要求 `kbId` 参数，并沿用 `/v1` 的入站 Key；没有用户级所有权隔离。路径中 `{conversationId}` 应替换为实际值：
+
+| 请求 | 用途 |
+|---|---|
+| `GET /v1/conversations/{conversationId}?kbId=...` | 摘要、已处理水位、归档/待处理轮次、维护错误 |
+| `GET /v1/conversations/{conversationId}/turns?kbId=...&afterSequence=0&limit=20` | 按序号分页检查原始完整轮次 |
+| `GET /v1/conversations/{conversationId}/memories?kbId=...` | 查看事实、证据、来源及 embeddingReady |
+| `PUT /v1/conversations/{conversationId}/memories/preferred_language?kbId=...`，body 为 `{"value":"我熟悉 Java"}` | 手动创建或更正一个事实；此类来源标记为 manual |
+| `DELETE /v1/conversations/{conversationId}/memories/preferred_language?kbId=...` | 删除该长期事实，保留防迟到结果覆盖的水位 |
+| `POST /v1/conversations/{conversationId}/maintenance?kbId=...` | 显式重试维护，可能调用模型或 Embedding |
+
+删除事实后也查看 `/turns`：原话仍然存在，已提交运行的 memoryContext 也不会被改写。再结合 `ContextAssemblerTest.aLongSingleTurnCompactsWholeToolBatchesAndKeepsTheLatestBatch`，观察数据库完整原文和模型有限输入为何可以同时成立。
 
 <a id="interview"></a>
 ## 15. 面试表达与连续追问
@@ -918,7 +958,7 @@ curl --fail-with-body -sS \
 
 约一分钟的第三人称介绍模板：
 
-> AIHub 是一个 Java AI 应用平台，支持知识库问答和工具驱动任务。它的重点是 Agent Runtime：模型根据消息选择工具，Java 执行器负责预算、审批、检查点和恢复。多工具可以并行计算，结果由驱动线程按原序整批回填。写工具执行前保存意图和稳定幂等键，结果未知时先只读或人工核实，避免直接重放。当前知识库、会话、工单、评测和执行检查点存入 MySQL，Lucene 使用可重建的磁盘索引。业务提交与检查点仍有未知窗口，也没有跨实例接管。
+> AIHub 是一个 Java AI 应用平台，支持知识库问答和工具驱动任务。它的重点是 Agent Runtime：模型选择工具，Java 执行器负责预算、审批、检查点和恢复。并行工具按原序整批回填；写入前保存意图与稳定幂等键，结果未知先核实。两个 Agent 入口共享完整会话、滚动摘要和带证据的长期事实，按预算组装模型上下文。业务与检查点存入 PostgreSQL，Lucene 是可重建的磁盘索引。记忆不代替审批，业务提交与检查点仍有未知窗口，也没有跨实例接管。
 
 个人贡献另行按事实补充。尚未参与开发时，可以表述“我研究并复现了其中的……”，前提是已经完成相应阅读和实验。
 
@@ -954,11 +994,19 @@ curl --fail-with-body -sS \
 
 **长工具卡住，120 秒后立刻终止吗？** 不保证。墙钟预算主要在步骤边界检查，并没有统一打断阻塞调用的调度机制。
 
-**检查点有完整 messages，是否就有长期记忆？** 它保留一次 run 的执行上下文。Runtime 没有摘要与长期记忆，也不自动通过 conversationId 加载旧任务。
+**检查点有完整 messages，是否就有长期记忆？** 检查点保存一次 run 的进度与原始观察。长期会话记忆由独立的 `ConversationMemory` 维护：完成轮次追加原文，模型维护滚动摘要及带用户证据的事实，新任务按 conversationId 加载、按问题召回。Runtime 把这次背景存入 memoryContext，恢复不会重新抽取一套背景。
+
+**完整原文越来越长，怎样控制单次输入？** `ContextAssembler` 只改模型投影：计入 system、计划、历史、记忆和 tools，预留输出；按完整历史轮和已闭合工具批次压缩，不能切出孤立 tool。超大的用户问题或 schema 明确拒绝，不悄悄改变输入含义。
+
+**摘要是不是准确事实？** 它是模型产生的派生数据，可能遗漏或过时；自动长期事实必须有用户原文证据和来源。查设备现状仍应调用工具。原文保留方便追溯，确定性的审批、工具注册和幂等逻辑仍在应用侧。
+
+**存了 PostgreSQL 向量就是 pgvector 吗？** 当前向量保存为 JSON 文本，Java 做精确余弦扫描。pgvector、ANN 索引及大规模性能收益都没有落地，不能只凭数据库名称推导。
+
+**长期记忆能跨会话吗，能彻底忘记一件事吗？** 当前只在知识库与会话范围内召回，没有 userId 跨会话共享或 TTL。删除接口只移除长期事实并保留删除水位，原始聊天和已提交运行快照仍在，不是完整的数据删除机制。
 
 ### 15.5 连续追问：质量与改进
 
-**历史实验中所有运行 SUCCEEDED，为什么通过率只有 90%？** 运行结束与严格业务通过条件不同。该基线中两个样本写入成功后仍调用未知工具，最终状态成功也保留失败判定；当前 MySQL 版本的模型表现需要另外测量。
+**历史实验中所有运行 SUCCEEDED，为什么通过率只有 90%？** 运行结束与严格业务通过条件不同。该基线中两个样本写入成功后仍调用未知工具，最终状态成功也保留失败判定；当前 PostgreSQL 版本的模型表现需要另外测量。
 
 **混合检索和精排一定更好吗？** 先核对精排是否实际生效，再在固定语料和独立问题集上比较。当前机制存在不代表已经证明质量收益。
 
@@ -995,8 +1043,9 @@ curl --fail-with-body -sS \
 - [ ] 解释幂等键的身份范围，以及同参数不同键为什么可以创建两次。
 - [ ] 分析“结果提交成功后保存函数报错”的处理原因。
 - [ ] 说明 SQL 检查点、持久业务幂等凭证、旧文件导入与多实例恢复的边界。
-- [ ] 区分同步会话窗口、Runtime messages 和长期记忆。
-- [ ] 解释预算估算与供应商 usage，说明可能超出的执行边界。
+- [ ] 区分完整会话原文、滚动摘要、长期事实与 Runtime 的 memoryContext 快照。
+- [ ] 解释摘要水位、事实证据、并发追加与删除水位的作用。
+- [ ] 区分单次上下文的字节估算、累计任务的字符 / 4 估算与供应商 usage。
 - [ ] 说明双路召回、RRF、精排分别解决什么问题。
 - [ ] 手算正确片段排第八时的 Hit@5 和 RR@10。
 - [ ] 解释历史样本中 20 个 SUCCEEDED 与 18 个严格通过为何同时成立。
@@ -1020,8 +1069,10 @@ curl --fail-with-body -sS \
 | SQL 检查点与旧文件导入 | [JdbcRunStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/JdbcRunStore.java) |
 | 资料与原始上传持久化 | [JdbcRagStore](../../aihub-rag/src/main/java/com/aihub/rag/store/JdbcRagStore.java) |
 | 持久向量与精确余弦排序 | [JdbcVectorStore](../../aihub-rag/src/main/java/com/aihub/rag/search/JdbcVectorStore.java) |
-| MySQL 表结构与检查点记录 | [schema.sql](../../aihub-rag/src/main/resources/schema.sql)、[JdbcRecordStore](../../aihub-rag/src/main/java/com/aihub/rag/store/JdbcRecordStore.java) |
-| 同步会话裁剪 | [ConversationStore](../../aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java) |
+| PostgreSQL 表结构与检查点记录 | [schema.sql](../../aihub-rag/src/main/resources/schema.sql)、[JdbcRecordStore](../../aihub-rag/src/main/java/com/aihub/rag/store/JdbcRecordStore.java) |
+| 原文、摘要水位与长期事实 | [ConversationMemory](../../aihub-rag/src/main/java/com/aihub/rag/memory/ConversationMemory.java)、[memory-schema.sql](../../aihub-rag/src/main/resources/memory-schema.sql) |
+| 统一上下文预算与工具批次压缩 | [ContextAssembler](../../aihub-rag/src/main/java/com/aihub/rag/memory/ContextAssembler.java)、[ContextAssemblerTest](../../aihub-rag/src/test/java/com/aihub/rag/memory/ContextAssemblerTest.java) |
+| 记忆管理与维护接口 | [ConversationMemoryController](../../aihub-rag/src/main/java/com/aihub/rag/memory/ConversationMemoryController.java)、[MemorySettings](../../aihub-rag/src/main/java/com/aihub/rag/memory/MemorySettings.java) |
 | 检索、生成与缓存入口 | [RagChatService](../../aihub-rag/src/main/java/com/aihub/rag/chat/RagChatService.java) |
 | 精确与语义缓存 | [InMemorySemanticCache](../../aihub-rag/src/main/java/com/aihub/rag/cache/InMemorySemanticCache.java) |
 | 排序指标与裁判 | [EvalMetrics](../../aihub-rag/src/main/java/com/aihub/rag/eval/EvalMetrics.java)、[EvalService](../../aihub-rag/src/main/java/com/aihub/rag/eval/EvalService.java) |
@@ -1032,19 +1083,21 @@ curl --fail-with-body -sS \
 
 | 可以据源码解释 | 必须同时说明的范围 |
 |---|---|
-| Runtime SQL 恢复 | MySQL 与数据卷要保留；旧 JSON 只导入缺失记录；无多实例接管 |
+| Runtime SQL 恢复 | PostgreSQL 与数据卷要保留；旧 JSON 只导入缺失记录；无多实例接管 |
 | 意图与结果记录 | 位于 SQL 全量检查点；业务写入与结果分开提交，无跨系统事务 |
 | 调用级幂等 | 工单与键同次 INSERT，凭证持久化；新调用 ID 不按业务意图自动去重 |
 | 人工审批 | 当前无完整用户归属授权；同批挂起不等于批次事务 |
 | MCP 工具接入 | 自托管 HTTP 子集；远端审批、知识库范围和幂等需独立约束 |
 | 规划与预算 | 软计划、估算预算、边界检查，有额外收尾和批次消耗 |
+| 长期会话记忆 | kbId + conversationId 隔离，带用户证据的事实；无 userId 跨会话、TTL 或质量收益量测 |
+| 模型上下文组装 | 两个入口共用，保留工具配对；UTF-8 字节保守估算，压缩可能丢信息，原文不删 |
 | 事件 SSE | 观察与重放；Runtime 模型调用非流式；断线不自动取消任务 |
-| 混合检索与精排 | MySQL 向量读取后精确余弦排序、磁盘 Lucene；精排可能回退，来源文本有截断 |
+| 混合检索与精排 | PostgreSQL 向量读取后精确余弦排序、磁盘 Lucene；精排可能回退，来源文本有截断 |
 | 语义缓存 | 只接 RAG 问答；数字保护是启发式，版本检查非事务 |
-| 工作流恢复 | MySQL 保存完整上下文与事件，重启后显式 resume；超时输出隔离不撤销外部副作用 |
+| 工作流恢复 | PostgreSQL 保存完整上下文与事件，重启后显式 resume；超时输出隔离不撤销外部副作用 |
 | 真实模型 18/20 | 持久化前历史基线；指定工具、单模型、每题一次的固定小样本；失败轨迹保留 |
 | Redis Lua 限流实现 | 可选实现存在，默认内存；共享配额行为需要相应环境验证 |
 
-MySQL 已用于业务与执行持久化。Milvus、Elasticsearch、Kafka、ClickHouse、多 Agent、长期记忆、分布式租约、自动补偿和完整多租户治理不作为当前已落地能力。Lucene 不等于已接 Elasticsearch，平台线程池也不能描述成虚拟线程。
+PostgreSQL 已用于业务、会话记忆与执行持久化。Milvus、Elasticsearch、Kafka、ClickHouse、pgvector、多 Agent、分布式租约、自动补偿和完整多租户治理不作为当前已落地能力。Lucene 不等于已接 Elasticsearch，平台线程池也不能描述成虚拟线程。
 
-资料分工：[README](../../README.md) 负责启动与能力入口，[本指南](AIHub-Agent开发学习与面试指南.md) 负责学习路径，[持久化存储设计](../design/持久化存储.md) 负责数据所有权、部署与重启验证，[面试逐字稿](AIHub-项目讲解与面试逐字稿.md) 负责岗位展开，[评测说明](../evaluation/README.md) 负责实验条件和原始结果。第一轮先掌握任务链路与未知写入，随后按自己的复现证据扩展讲述。
+资料分工：[README](../../README.md) 负责启动与能力入口，[本指南](AIHub-Agent开发学习与面试指南.md) 负责学习路径，[持久化存储设计](../design/持久化存储.md) 负责数据所有权、部署与重启验证，[记忆与上下文设计](../design/记忆与上下文设计.md) 负责三层记忆和输入预算，[面试逐字稿](AIHub-项目讲解与面试逐字稿.md) 负责岗位展开，[评测说明](../evaluation/README.md) 负责实验条件和原始结果。第一轮先掌握任务链路与未知写入，随后按自己的复现证据扩展讲述。

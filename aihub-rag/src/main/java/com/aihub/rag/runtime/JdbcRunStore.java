@@ -21,7 +21,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * MySQL 运行检查点。缓存只保留当前进程中每个 run 的对象身份与互斥锁，数据库拥有持久状态。
+ * PostgreSQL 运行检查点。缓存只保留当前进程中每个 run 的对象身份与互斥锁，数据库拥有持久状态。
  *
  * <p>旧 JSON 文件只在对应 SQL 记录不存在时导入，原文件保留；损坏的新导入文件会阻止启动，
  * 避免静默丢失待审批或待核实的写入凭证。运行恢复与工具执行仍由 AgentRuntime 显式驱动。
@@ -120,7 +120,7 @@ public class JdbcRunStore implements RunStore {
                     throw new IllegalStateException("旧运行文件名与运行 ID 不一致: " + file);
                 }
                 if (records.insertIfAbsent(RECORD_TYPE, id, run)) {
-                    log.info("[runtime] 旧检查点已导入 MySQL，原文件保留: {}", file);
+                    log.info("[runtime] 旧检查点已导入 PostgreSQL，原文件保留: {}", file);
                 }
             }
         } catch (IOException e) {

@@ -19,7 +19,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** MySQL is the authoritative store; mutations publish their revision in the same transaction. */
+/** PostgreSQL is the authoritative store; mutations publish their revision in the same transaction. */
 @Component
 @DependsOnDatabaseInitialization
 public class JdbcRagStore implements RagStore {
@@ -126,8 +126,13 @@ public class JdbcRagStore implements RagStore {
 
     public void saveSource(String docId, DocumentSource source) {
         String type = source.text() ? "TEXT" : "FILE";
-        jdbc.update("INSERT INTO document_source(doc_id,source_type,content) VALUES (?,?,?) "
-                + "ON DUPLICATE KEY UPDATE source_type=?,content=?", docId, type, source.content(), type, source.content());
+        tx.executeWithoutResult(ignored -> {
+            int inserted = jdbc.update("INSERT INTO document_source(doc_id,source_type,content) VALUES (?,?,?) "
+                    + "ON CONFLICT DO NOTHING", docId, type, source.content());
+            if (inserted == 0) {
+                jdbc.update("UPDATE document_source SET source_type=?,content=? WHERE doc_id=?", type, source.content(), docId);
+            }
+        });
     }
 
     public Optional<DocumentSource> source(String id) {

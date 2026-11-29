@@ -38,8 +38,13 @@ public class GatewayChatClient {
 
     /** 非流式对话，返回完整响应 JSON */
     public JsonNode blocking(Map<String, Object> body) {
+        return blocking(body, Duration.ofSeconds(120));
+    }
+
+    /** A caller such as memory maintenance can impose a smaller request deadline. */
+    public JsonNode blocking(Map<String, Object> body, Duration timeout) {
         try {
-            HttpRequest request = newRequestBuilder(body, Duration.ofSeconds(120))
+            HttpRequest request = newRequestBuilder(body, timeout)
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                     .build();
             HttpResponse<String> resp =

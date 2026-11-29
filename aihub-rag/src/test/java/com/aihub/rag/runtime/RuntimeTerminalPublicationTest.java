@@ -157,7 +157,8 @@ class RuntimeTerminalPublicationTest {
     private AgentRuntime runtime(RunStore store, ChatModel model, RuntimeSettings settings) {
         AgentRuntime runtime = new AgentRuntime(store, model,
                 new ToolRegistry(List.of(), List.of(), settings), settings,
-                new RagProperties(null, null, null, null, null), mapper);
+                new RagProperties(null, null, null, null, null), mapper,
+                com.aihub.rag.support.TestMemory.empty(), com.aihub.rag.support.TestMemory.contexts(mapper));
         runtimes.add(runtime);
         return runtime;
     }

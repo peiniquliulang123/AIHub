@@ -8,6 +8,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.aihub.rag.memory.ConversationMemory;
 
 /**
  * 一次 Agent 运行的完整状态（检查点的载体）。
@@ -29,10 +30,13 @@ public class AgentRun {
     public String question;
     public String conversationId;
 
+    /** 提交任务时固定的会话投影；恢复不会把后来完成的其他任务重复塞入本轮。 */
+    public ConversationMemory.Context memoryContext = ConversationMemory.Context.empty();
+
     /** {@link RunState} 名称；查询通过 stateEnum / RunView 在检查点提交边界后观察终态。 */
     public volatile String state = RunState.QUEUED.name();
 
-    /** 发给模型的完整消息轨迹（含 system / user / assistant(tool_calls) / tool）。 */
+    /** 本任务的完整原始轨迹；实际请求由 ContextAssembler 创建有预算的副本。 */
     public List<Map<String, Object>> messages = new ArrayList<>();
 
     /** 规划结果；null 表示尚未规划。 */
