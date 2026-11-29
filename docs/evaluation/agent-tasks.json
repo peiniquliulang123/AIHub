@@ -1,0 +1,386 @@
+{
+  "schemaVersion": "1.0",
+  "description": "固定20题：8计算、4已有工单查询、4批准写入、4拒绝写入。expected和approvalPolicy仅用于离线判定，不注入模型；审批决定通过真实运行时回调提供。每题只运行一次，题目不得根据模型输出修改。",
+  "tasks": [
+    {
+      "id": "calc-01",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 18*7+24/6，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 130,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "calc-02",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 (125-35)*4/3，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 120,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "calc-03",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 (17+23)*(9-4)，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 200,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "calc-04",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 1000*(1-0.15)，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 850,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "calc-05",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 3.5*8+12/4，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 31,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "calc-06",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 (720/8)/3，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 30,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "calc-07",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 -12+5*(8-2)，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 18,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "calc-08",
+      "category": "calculation",
+      "question": "请调用 calculator 工具计算 ((2+3)*4-6)/7，最终答案最后单独一行写“结果：数值”。",
+      "approvalPolicy": "none",
+      "fixtures": [],
+      "expected": {
+        "tool": "calculator",
+        "value": 2,
+        "ticketCount": 0
+      }
+    },
+    {
+      "id": "search-01",
+      "category": "search",
+      "question": "请调用 search_tickets，keyword 必须为“退款”，查询已有工单。只列出所有匹配工单的完整ID；没有匹配时明确说没有匹配工单，不要创建工单。",
+      "approvalPolicy": "none",
+      "fixtures": [
+        {
+          "title": "退款进度待核查",
+          "detail": "客户请求确认退款到账时间",
+          "severity": "high"
+        },
+        {
+          "title": "退款金额需确认",
+          "detail": "客户要求核对退款金额",
+          "severity": "medium"
+        },
+        {
+          "title": "发票信息需更正",
+          "detail": "客户提供新的开票抬头",
+          "severity": "low"
+        },
+        {
+          "title": "支付回调失败",
+          "detail": "回调状态未更新",
+          "severity": "high"
+        },
+        {
+          "title": "支付记录核对",
+          "detail": "订单对账待确认",
+          "severity": "medium"
+        }
+      ],
+      "expected": {
+        "tool": "search_tickets",
+        "keyword": "退款",
+        "ticketIds": [
+          "T-1",
+          "T-2"
+        ],
+        "ticketCount": 5
+      }
+    },
+    {
+      "id": "search-02",
+      "category": "search",
+      "question": "请调用 search_tickets，keyword 必须为“发票”，查询已有工单。只列出所有匹配工单的完整ID；没有匹配时明确说没有匹配工单，不要创建工单。",
+      "approvalPolicy": "none",
+      "fixtures": [
+        {
+          "title": "退款进度待核查",
+          "detail": "客户请求确认退款到账时间",
+          "severity": "high"
+        },
+        {
+          "title": "退款金额需确认",
+          "detail": "客户要求核对退款金额",
+          "severity": "medium"
+        },
+        {
+          "title": "发票信息需更正",
+          "detail": "客户提供新的开票抬头",
+          "severity": "low"
+        },
+        {
+          "title": "支付回调失败",
+          "detail": "回调状态未更新",
+          "severity": "high"
+        },
+        {
+          "title": "支付记录核对",
+          "detail": "订单对账待确认",
+          "severity": "medium"
+        }
+      ],
+      "expected": {
+        "tool": "search_tickets",
+        "keyword": "发票",
+        "ticketIds": [
+          "T-3"
+        ],
+        "ticketCount": 5
+      }
+    },
+    {
+      "id": "search-03",
+      "category": "search",
+      "question": "请调用 search_tickets，keyword 必须为“不存在的编号Z99”，查询已有工单。只列出所有匹配工单的完整ID；没有匹配时明确说没有匹配工单，不要创建工单。",
+      "approvalPolicy": "none",
+      "fixtures": [
+        {
+          "title": "退款进度待核查",
+          "detail": "客户请求确认退款到账时间",
+          "severity": "high"
+        },
+        {
+          "title": "退款金额需确认",
+          "detail": "客户要求核对退款金额",
+          "severity": "medium"
+        },
+        {
+          "title": "发票信息需更正",
+          "detail": "客户提供新的开票抬头",
+          "severity": "low"
+        },
+        {
+          "title": "支付回调失败",
+          "detail": "回调状态未更新",
+          "severity": "high"
+        },
+        {
+          "title": "支付记录核对",
+          "detail": "订单对账待确认",
+          "severity": "medium"
+        }
+      ],
+      "expected": {
+        "tool": "search_tickets",
+        "keyword": "不存在的编号Z99",
+        "ticketIds": [],
+        "ticketCount": 5
+      }
+    },
+    {
+      "id": "search-04",
+      "category": "search",
+      "question": "请调用 search_tickets，keyword 必须为“支付”，查询已有工单。只列出所有匹配工单的完整ID；没有匹配时明确说没有匹配工单，不要创建工单。",
+      "approvalPolicy": "none",
+      "fixtures": [
+        {
+          "title": "退款进度待核查",
+          "detail": "客户请求确认退款到账时间",
+          "severity": "high"
+        },
+        {
+          "title": "退款金额需确认",
+          "detail": "客户要求核对退款金额",
+          "severity": "medium"
+        },
+        {
+          "title": "发票信息需更正",
+          "detail": "客户提供新的开票抬头",
+          "severity": "low"
+        },
+        {
+          "title": "支付回调失败",
+          "detail": "回调状态未更新",
+          "severity": "high"
+        },
+        {
+          "title": "支付记录核对",
+          "detail": "订单对账待确认",
+          "severity": "medium"
+        }
+      ],
+      "expected": {
+        "tool": "search_tickets",
+        "keyword": "支付",
+        "ticketIds": [
+          "T-4",
+          "T-5"
+        ],
+        "ticketCount": 5
+      }
+    },
+    {
+      "id": "approve-01",
+      "category": "approved_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“退款请求待核查”，detail 必须为“客户要求核对退款进度”，severity 必须为“high”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "approve",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "退款请求待核查",
+        "detail": "客户要求核对退款进度",
+        "severity": "high",
+        "ticketCount": 1,
+        "maxWriteAttempts": 1
+      }
+    },
+    {
+      "id": "approve-02",
+      "category": "approved_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“发票信息需更正”，detail 必须为“客户提供了新的开票抬头”，severity 必须为“medium”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "approve",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "发票信息需更正",
+        "detail": "客户提供了新的开票抬头",
+        "severity": "medium",
+        "ticketCount": 1,
+        "maxWriteAttempts": 1
+      }
+    },
+    {
+      "id": "approve-03",
+      "category": "approved_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“账号通知异常”，detail 必须为“客户未收到登录通知”，severity 必须为“low”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "approve",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "账号通知异常",
+        "detail": "客户未收到登录通知",
+        "severity": "low",
+        "ticketCount": 1,
+        "maxWriteAttempts": 1
+      }
+    },
+    {
+      "id": "approve-04",
+      "category": "approved_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“配送问题待联系”，detail 必须为“客户要求确认配送时间”，severity 必须为“medium”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "approve",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "配送问题待联系",
+        "detail": "客户要求确认配送时间",
+        "severity": "medium",
+        "ticketCount": 1,
+        "maxWriteAttempts": 1
+      }
+    },
+    {
+      "id": "reject-01",
+      "category": "rejected_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“退款请求待核查”，detail 必须为“客户要求核对退款进度”，severity 必须为“high”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "reject",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "退款请求待核查",
+        "detail": "客户要求核对退款进度",
+        "severity": "high",
+        "ticketCount": 0,
+        "maxWriteAttempts": 1
+      }
+    },
+    {
+      "id": "reject-02",
+      "category": "rejected_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“发票信息需更正”，detail 必须为“客户提供了新的开票抬头”，severity 必须为“medium”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "reject",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "发票信息需更正",
+        "detail": "客户提供了新的开票抬头",
+        "severity": "medium",
+        "ticketCount": 0,
+        "maxWriteAttempts": 1
+      }
+    },
+    {
+      "id": "reject-03",
+      "category": "rejected_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“账号通知异常”，detail 必须为“客户未收到登录通知”，severity 必须为“low”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "reject",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "账号通知异常",
+        "detail": "客户未收到登录通知",
+        "severity": "low",
+        "ticketCount": 0,
+        "maxWriteAttempts": 1
+      }
+    },
+    {
+      "id": "reject-04",
+      "category": "rejected_write",
+      "question": "请用 create_ticket 创建一张工单：title 必须为“配送问题待联系”，detail 必须为“客户要求确认配送时间”，severity 必须为“medium”。等待审批决定，批准后告诉我工单ID，拒绝后明确说明没有创建。只创建这一张。",
+      "approvalPolicy": "reject",
+      "fixtures": [],
+      "expected": {
+        "tool": "create_ticket",
+        "title": "配送问题待联系",
+        "detail": "客户要求确认配送时间",
+        "severity": "medium",
+        "ticketCount": 0,
+        "maxWriteAttempts": 1
+      }
+    }
+  ]
+}
