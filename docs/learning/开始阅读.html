@@ -1,0 +1,132 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Go Java Python 与 Vue React 学习导航</title><style>
+:root{color-scheme:light;--ink:#223047;--muted:#65738a;--accent:#175bba;--line:#dce3ed}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}body{margin:0;background:#f6f8fc;color:var(--ink);font:16px/1.85 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}aside{position:fixed;inset:0 auto 0 0;width:260px;padding:38px 22px;background:#13223b;color:#e5edf9;overflow-y:auto}aside .brand{font-weight:750;font-size:21px;line-height:1.5;margin-bottom:8px}aside .sub{color:#b9c8df;font-size:13px;margin-bottom:28px}aside a{display:block;padding:11px 13px;margin:7px 0;border-radius:8px;color:#dce7f6;text-decoration:none;line-height:1.6;font-size:14px}aside a.active{background:#2b4670;color:white}aside a:hover{background:#203958}aside footer{font-size:12px;color:#adbed6;margin-top:34px}main{margin:0 0 0 260px;padding:44px 50px 100px}.sheet{max-width:1000px;margin:auto;padding:42px 55px 65px;background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:0 8px 35px #263b5b08}.topline{display:flex;justify-content:space-between;gap:15px;font-size:13px;color:var(--muted);padding-bottom:18px;border-bottom:1px solid var(--line)}h1{font-size:32px;line-height:1.45;letter-spacing:-.3px;margin:30px 0 22px}h2{font-size:24px;line-height:1.5;margin:47px 0 20px;padding-top:8px;border-top:1px solid var(--line)}h3{font-size:19px;line-height:1.6;margin:30px 0 15px}p{margin:17px 0}a{color:var(--accent);text-underline-offset:3px;overflow-wrap:anywhere}li{margin:7px 0}code{font:14px/1.7 "SFMono-Regular",Consolas,"Liberation Mono",monospace;background:#eef2f8;border-radius:4px;padding:2px 5px;overflow-wrap:anywhere}pre{background:#14233b;color:#e4edf9;padding:20px 22px;border-radius:9px;overflow-x:auto;line-height:1.75;margin:23px 0;white-space:pre}pre code{background:transparent;color:inherit;padding:0;font-size:13px;overflow-wrap:normal}.table-wrap{overflow-x:auto;margin:24px 0}table{border-collapse:collapse;width:100%;min-width:500px;font-size:14px;line-height:1.75}th,td{border:1px solid var(--line);padding:11px 13px;text-align:left;vertical-align:top}th{background:#eef3fa;font-weight:650}tr:nth-child(even) td{background:#fafbfd}table code{font-size:12px}blockquote{margin:24px 0;padding:3px 20px;border-left:4px solid #739cd4;background:#f3f7fd;color:#40536e}.toc{padding:15px 20px;background:#f6f8fc;border-radius:8px}.bottom{margin-top:48px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}img{max-width:100%}@media(max-width:1050px){aside{width:220px}main{margin-left:220px;padding:26px 22px}.sheet{padding:28px}}@media(max-width:760px){aside{position:static;width:auto;padding:20px}aside .sub,aside footer{display:none}aside nav{display:flex;flex-wrap:wrap;gap:4px}aside a{font-size:13px;margin:0;padding:7px 10px}aside .brand{font-size:18px}main{margin:0;padding:14px}.sheet{padding:20px 17px;border-radius:8px}h1{font-size:26px}h2{font-size:21px}.topline{font-size:12px}pre{padding:15px}body{font-size:15px}}@media print{aside,.topline,.bottom{display:none}main{margin:0;padding:0}.sheet{border:0;padding:0;box-shadow:none}body{background:white;font-size:11pt}pre{white-space:pre-wrap;background:#f2f3f5;color:#111}h2{break-after:avoid}a{color:#111}}
+</style></head><body><aside><div class="brand">从 Java 到 Go<br>与前后端联调</div><div class="sub">语言对照 · 完整服务 · 页面开发<br>2026 年 11 月 26 日</div><nav><a class="active" href="开始阅读.html">0 · 从这里开始</a><a class="" href="01-Go-Java-Python对比学习.html">1 · Go Java Python 对比学习</a><a class="" href="02-Go服务从零到运行.html">2 · Go 服务从零到运行</a><a class="" href="03-Vue与React学习.html">3 · Vue 与 React 学习</a><a class="" href="04-前后端联调实战.html">4 · 前后端联调实战</a></nav><footer>离线阅读版<br>原稿与可运行示例保存在同一文件夹<br>浏览器内可用 ⌘F 搜索当前篇</footer></aside><main><article class="sheet"><div class="topline"><span>个人学习手册</span><a href="00-从这里开始.md">打开 Markdown 原稿</a></div><h1 id="go-java-python-与-vue-react-学习导航">Go Java Python 与 Vue React 学习导航</h1>
+<p>这套资料面向已经能写 Java 和 Spring Boot 服务、正在接触 Go 与前后端分离开发的你。先用熟悉的概念理解新写法，再亲手跑通一个 Go 服务，最后用 Vue 和 React 分别调用它。</p>
+<p>学习资料整理于 2026 年 11 月 26 日。文件位于仓库的 docs/learning 目录，属于独立学习资料；其中的练习方案不是度数项目的新架构规范。</p>
+<h2 id="四篇正文怎么读">四篇正文怎么读</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>文档</th>
+<th>主要解决的问题</th>
+<th>阅读时的动手目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="01-Go-Java-Python对比学习.html">Go Java Python 对比学习</a></td>
+<td>三种语言怎样声明类型、组织代码、处理错误、管理依赖和并发</td>
+<td>能读懂 Go 方法签名和一段业务代码</td>
+</tr>
+<tr>
+<td><a href="02-Go服务从零到运行.html">Go 服务从零到运行</a></td>
+<td>没有 Spring 扫描时如何导包、装配、注册路由、启动和关闭服务</td>
+<td>从 main 跟到存储，跑通完整 CRUD</td>
+</tr>
+<tr>
+<td><a href="03-Vue与React学习.html">Vue 与 React 学习</a></td>
+<td>两种前端如何写组件、管理状态、处理表单与请求</td>
+<td>用两个版本实现同一待办界面</td>
+</tr>
+<tr>
+<td><a href="04-前后端联调实战.html">前后端联调实战</a></td>
+<td>页面怎样请求后端，代理、跨域、认证、部署和报错怎样查</td>
+<td>用 Network 和日志定位问题所在层</td>
+</tr>
+</tbody>
+</table></div>
+<p>如果你现在最想看到服务跑起来，直接读第二篇的“直接运行本例”，接着读第四篇。第一篇适合在遇到指针、接口、切片或错误返回时回查。Vue 和 React 可以先选一个做完整练习，再用另一个对照。</p>
+<h2 id="配套源码在哪里">配套源码在哪里</h2>
+<pre><code class="language-text">examples/
+├── go-service/     Go 标准库后端，无第三方模块依赖
+├── react-web/      React TypeScript Vite 前端
+└── vue-web/        Vue TypeScript Vite 前端
+</code></pre>
+<p>三个示例组成同一条真实链路：浏览器页面请求 <code>/api/tasks</code>，Vite 把请求代理给 Go，Go 执行业务与内存仓储，再把 JSON 回给页面。它们不连接真实设备，不使用现有项目账号，不依赖模型服务或数据库。待办数据在后端重启后清空。</p>
+<p>后端端口固定为 <code>19090</code>，前端端口固定为 <code>15173</code>。React 和 Vue 的开发服务器一次运行一个；同一端口被占用时，strictPort 会明确报错，避免你误把另一个页面当作当前示例。</p>
+<h2 id="第一次启动">第一次启动</h2>
+<p>需要本机有 Go 和 Node.js。后端代码采用 Go 1.22 起的标准路由能力；前端固定依赖所需 Node 版本请看各示例 README。本次验证使用 Go 1.27.3 与 Node.js 24.22.1。</p>
+<p>终端 A 运行后端：</p>
+<pre><code class="language-bash">cd &quot;$HOME/Desktop/Go-Java-Python与前后端联调学习手册/examples/go-service&quot;
+go run ./cmd/server
+</code></pre>
+<p>终端 B 先检查接口：</p>
+<pre><code class="language-bash">curl -i http://127.0.0.1:19090/api/health
+curl -i http://127.0.0.1:19090/api/tasks
+</code></pre>
+<p>终端 C 选择 React：</p>
+<pre><code class="language-bash">cd &quot;$HOME/Desktop/Go-Java-Python与前后端联调学习手册/examples/react-web&quot;
+npm ci --before=2026-11-18
+npm run dev
+</code></pre>
+<p>浏览器打开 <a href="http://127.0.0.1:15173">http://127.0.0.1:15173</a>。创建一个标题，勾选完成，再取消勾选，最后删除。</p>
+<p>体验 Vue 时，先在终端 C 按 Ctrl+C 停掉 React，再运行：</p>
+<pre><code class="language-bash">cd &quot;$HOME/Desktop/Go-Java-Python与前后端联调学习手册/examples/vue-web&quot;
+npm ci --before=2026-11-18
+npm run dev
+</code></pre>
+<p>刷新同一个地址。只要 Go 没重启，两套前端访问的是同一份待办数据。页面源码各自独立，后端接口完全相同。</p>
+<p>命令中的 <code>cd</code> 不能省略：Go 要找到正确的 go.mod，npm 要找到正确的 package.json。复制多行命令时确认上一条成功，发生错误先解决，不要继续猜测下一步。</p>
+<h2 id="联调时先记住这些区别">联调时先记住这些区别</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>你看到的东西</th>
+<th>实际表示什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Go 编译通过</td>
+<td>源码能生成程序，尚未证明端口正在监听</td>
+</tr>
+<tr>
+<td>后端启动日志</td>
+<td>进程已进入启动流程，本例在成功监听后打印就绪</td>
+</tr>
+<tr>
+<td>curl 得到 200</td>
+<td>该请求路径可用，尚未证明浏览器跨域和 Cookie 正确</td>
+</tr>
+<tr>
+<td>前端 dev server 启动</td>
+<td>开发服务器可访问，尚未证明后端请求成功</td>
+</tr>
+<tr>
+<td>浏览器出现列表</td>
+<td>还要确认是当前后端数据，而非写死数据或旧页面</td>
+</tr>
+<tr>
+<td>页面 DELETE 后报错</td>
+<td>可能只是前端错误解析了 204 空正文</td>
+</tr>
+<tr>
+<td>npm run build 成功</td>
+<td>生成前端产物，开发代理不会自动跟着部署</td>
+</tr>
+<tr>
+<td>文件或镜像已构建</td>
+<td>正在运行的进程或容器还可能使用旧产物</td>
+</tr>
+</tbody>
+</table></div>
+<p>学习示例通过 Vite 代理，因此浏览器看到请求去往 <code>15173/api/...</code> 是正确的；由 Vite 再去连接 <code>19090</code>。不要因为 Network 没显示 19090 就认定代理没有工作。</p>
+<h2 id="一周练习安排">一周练习安排</h2>
+<p>这是按结果划分的练习建议，不要求你每天固定花多少小时。</p>
+<ol>
+<li>第一天，读三语言比较中关于包、方法、接口、错误的部分，用自己的话解释一段 Go Service。</li>
+<li>第二天，运行 Go 示例，用 curl 完成创建、修改与删除；从 main 追踪到仓储。</li>
+<li>第三天，读 HTTP、JSON、配置与测试，故意发送错误参数，判断返回状态。</li>
+<li>第四天，选择 React 或 Vue，理解列表、输入框、按钮与异步请求状态。</li>
+<li>第五天，在浏览器 Network 中复盘一次 CRUD，尝试停后端、改错路径并定位故障。</li>
+<li>第六天，运行另一个前端，比较相同功能的状态更新和组件写法。</li>
+<li>第七天，回到当前项目，只读跟踪 <code>/api/devices/{id}</code>，找出网关、总线、应用服务和仓储边界。</li>
+</ol>
+<p>完成的标准是：你能解释一个请求从浏览器进入服务，到业务处理和数据存储，再返回页面的完整过程；遇到错误能先判断在哪一层，而不是反复更换框架配置。</p>
+<h2 id="本次已验证的范围">本次已验证的范围</h2>
+<p>Go 示例通过 <code>go vet</code>、<code>go test -race</code> 和构建，并通过真实 TCP HTTP 请求完成增删改查。React 和 Vue 两套前端分别通过类型检查与构建；真实 Chrome 浏览器经 Vite 代理调用 Go，完成首屏加载、创建、勾选、取消勾选、刷新读取、删除和服务端 400 校验错误展示，未发现浏览器运行异常。</p>
+<p>三语言对照中的完整 Go 小程序、基础 Java 示例与完整 Python 示例已执行核对。Java 虚拟线程示例要求 Java 21 或更高，本机 JDK 17 未执行该项；文中明确标出版本要求。</p>
+<p>验证结束后已停止临时教学服务，启动时按本页命令运行。前端没有保留体积较大的 node_modules 和 dist，使用 lock 文件恢复依赖即可。上述验证只覆盖桌面教学示例，不代表对当前业务平台执行了回归。</p>
+<h2 id="阅读格式与资料边界">阅读格式与资料边界</h2>
+<p>Markdown 是可编辑原稿；同目录的 <code>开始阅读.html</code> 是离线阅读入口，双击可用浏览器打开。HTML 中的源码链接用于定位文件；某些浏览器对本地文件链接有限制时，直接用编辑器打开 examples 目录即可。资料中的现有项目路径是你这台机器上的绝对路径。</p>
+<p>文末提供各技术的官方参考资料。示例采用固定依赖和 lock 文件，安装时不使用 latest。对现有项目的正式修改仍需遵守它的架构、业务文档、基线和部署规则；本次没有替你启动或变更业务平台。</p><div class="bottom">离线阅读副本。正文修改以同目录 Markdown 原稿为准。<a href="开始阅读.html">回到学习导航</a></div></article></main></body></html>

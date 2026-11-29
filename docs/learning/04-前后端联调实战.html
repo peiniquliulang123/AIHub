@@ -1,0 +1,1091 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>前后端联调实战</title><style>
+:root{color-scheme:light;--ink:#223047;--muted:#65738a;--accent:#175bba;--line:#dce3ed}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}body{margin:0;background:#f6f8fc;color:var(--ink);font:16px/1.85 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}aside{position:fixed;inset:0 auto 0 0;width:260px;padding:38px 22px;background:#13223b;color:#e5edf9;overflow-y:auto}aside .brand{font-weight:750;font-size:21px;line-height:1.5;margin-bottom:8px}aside .sub{color:#b9c8df;font-size:13px;margin-bottom:28px}aside a{display:block;padding:11px 13px;margin:7px 0;border-radius:8px;color:#dce7f6;text-decoration:none;line-height:1.6;font-size:14px}aside a.active{background:#2b4670;color:white}aside a:hover{background:#203958}aside footer{font-size:12px;color:#adbed6;margin-top:34px}main{margin:0 0 0 260px;padding:44px 50px 100px}.sheet{max-width:1000px;margin:auto;padding:42px 55px 65px;background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:0 8px 35px #263b5b08}.topline{display:flex;justify-content:space-between;gap:15px;font-size:13px;color:var(--muted);padding-bottom:18px;border-bottom:1px solid var(--line)}h1{font-size:32px;line-height:1.45;letter-spacing:-.3px;margin:30px 0 22px}h2{font-size:24px;line-height:1.5;margin:47px 0 20px;padding-top:8px;border-top:1px solid var(--line)}h3{font-size:19px;line-height:1.6;margin:30px 0 15px}p{margin:17px 0}a{color:var(--accent);text-underline-offset:3px;overflow-wrap:anywhere}li{margin:7px 0}code{font:14px/1.7 "SFMono-Regular",Consolas,"Liberation Mono",monospace;background:#eef2f8;border-radius:4px;padding:2px 5px;overflow-wrap:anywhere}pre{background:#14233b;color:#e4edf9;padding:20px 22px;border-radius:9px;overflow-x:auto;line-height:1.75;margin:23px 0;white-space:pre}pre code{background:transparent;color:inherit;padding:0;font-size:13px;overflow-wrap:normal}.table-wrap{overflow-x:auto;margin:24px 0}table{border-collapse:collapse;width:100%;min-width:500px;font-size:14px;line-height:1.75}th,td{border:1px solid var(--line);padding:11px 13px;text-align:left;vertical-align:top}th{background:#eef3fa;font-weight:650}tr:nth-child(even) td{background:#fafbfd}table code{font-size:12px}blockquote{margin:24px 0;padding:3px 20px;border-left:4px solid #739cd4;background:#f3f7fd;color:#40536e}.toc{padding:15px 20px;background:#f6f8fc;border-radius:8px}.bottom{margin-top:48px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}img{max-width:100%}@media(max-width:1050px){aside{width:220px}main{margin-left:220px;padding:26px 22px}.sheet{padding:28px}}@media(max-width:760px){aside{position:static;width:auto;padding:20px}aside .sub,aside footer{display:none}aside nav{display:flex;flex-wrap:wrap;gap:4px}aside a{font-size:13px;margin:0;padding:7px 10px}aside .brand{font-size:18px}main{margin:0;padding:14px}.sheet{padding:20px 17px;border-radius:8px}h1{font-size:26px}h2{font-size:21px}.topline{font-size:12px}pre{padding:15px}body{font-size:15px}}@media print{aside,.topline,.bottom{display:none}main{margin:0;padding:0}.sheet{border:0;padding:0;box-shadow:none}body{background:white;font-size:11pt}pre{white-space:pre-wrap;background:#f2f3f5;color:#111}h2{break-after:avoid}a{color:#111}}
+</style></head><body><aside><div class="brand">从 Java 到 Go<br>与前后端联调</div><div class="sub">语言对照 · 完整服务 · 页面开发<br>2026 年 11 月 26 日</div><nav><a class="" href="开始阅读.html">0 · 从这里开始</a><a class="" href="01-Go-Java-Python对比学习.html">1 · Go Java Python 对比学习</a><a class="" href="02-Go服务从零到运行.html">2 · Go 服务从零到运行</a><a class="" href="03-Vue与React学习.html">3 · Vue 与 React 学习</a><a class="active" href="04-前后端联调实战.html">4 · 前后端联调实战</a></nav><footer>离线阅读版<br>原稿与可运行示例保存在同一文件夹<br>浏览器内可用 ⌘F 搜索当前篇</footer></aside><main><article class="sheet"><div class="topline"><span>个人学习手册</span><a href="04-前后端联调实战.md">打开 Markdown 原稿</a></div><details><summary>本篇章节快速跳转</summary><ul><li><a href="#一次联调到底连接了什么">一次联调到底连接了什么</a></li><li><a href="#先约定接口再写页面">先约定接口再写页面</a></li><li><a href="#第一个终端启动-go-后端">第一个终端启动 Go 后端</a></li><li><a href="#先用-curl-走完整个接口流程">先用 curl 走完整个接口流程</a></li><li><a href="#第二个终端启动-vue-或-react">第二个终端启动 Vue 或 React</a></li><li><a href="#开发代理为什么能把请求送到后端">开发代理为什么能把请求送到后端</a></li><li><a href="#用浏览器确认每一次请求">用浏览器确认每一次请求</a></li><li><a href="#从一次点击读懂整个闭环">从一次点击读懂整个闭环</a></li><li><a href="#请求函数应该集中处理什么">请求函数应该集中处理什么</a></li><li><a href="#请求状态与并发竞态">请求状态与并发竞态</a></li><li><a href="#直接跨域与-cors">直接跨域与 CORS</a></li><li><a href="#登录-cookie-与-bearer-token">登录 Cookie 与 Bearer Token</a></li><li><a href="#字段类型和序列化边界">字段类型和序列化边界</a></li><li><a href="#参数校验与错误契约">参数校验与错误契约</a></li><li><a href="#列表查询分页与缓存">列表查询分页与缓存</a></li><li><a href="#文件上传与下载">文件上传与下载</a></li><li><a href="#sse-websocket-与长任务">SSE WebSocket 与长任务</a></li><li><a href="#开发构建与生产部署">开发构建与生产部署</a></li><li><a href="#docker-与多个服务中的地址">Docker 与多个服务中的地址</a></li><li><a href="#系统排错表与故障演练">系统排错表与故障演练</a></li><li><a href="#回到当前项目联调">回到当前项目联调</a></li><li><a href="#从-mock-到真实接口">从 Mock 到真实接口</a></li><li><a href="#练习与验收清单">练习与验收清单</a></li><li><a href="#官方参考资料">官方参考资料</a></li></ul></details><h1 id="前后端联调实战">前后端联调实战</h1>
+<p>适合对象：会写 Java 后端，希望把 Go 服务与 Vue、React 页面连起来的开发者。学习资料日期：2026年11月26日。</p>
+<p>前后端联调的核心，是让浏览器里的代码按双方约定发送 HTTP 请求，让服务端按约定处理并返回结果，再让页面正确呈现成功、失败和等待状态。Go、Java、Python 都可以提供这个服务；Vue、React 只决定页面如何组织，HTTP 契约不会因此改变。</p>
+<p>本篇用配套的待办事项服务走完一条真实路径：打开页面、读取列表、提交表单、修改完成状态、删除记录、刷新核对。示例仅监听本机回环地址，用内存保存练习数据；重启 Go 服务后数据会清空。它没有登录、分页、文件上传或设备操作。后文涉及这些能力时，会明确区分扩展设计与已经提供的示例。</p>
+<p>先完成本篇前八节，你就能亲手连通页面与 Go。遇到报错时，再按排错章节定位。需要回看 Go 启动与依赖组装，读 <a href="02-Go服务从零到运行.html">Go服务从零到运行</a>；需要理解 Vue、React 组件，读 <a href="03-Vue与React学习.html">Vue与React学习</a>。</p>
+<h2 id="阅读目录">阅读目录</h2>
+<ol>
+<li>一次联调到底连接了什么</li>
+<li>先约定接口再写页面</li>
+<li>第一个终端启动 Go 后端</li>
+<li>先用 curl 走完整个接口流程</li>
+<li>第二个终端启动 Vue 或 React</li>
+<li>开发代理为什么能把请求送到后端</li>
+<li>用浏览器确认每一次请求</li>
+<li>从一次点击读懂整个闭环</li>
+<li>请求函数应该集中处理什么</li>
+<li>请求状态与并发竞态</li>
+<li>直接跨域与 CORS</li>
+<li>登录 Cookie 与 Bearer Token</li>
+<li>字段类型和序列化边界</li>
+<li>参数校验与错误契约</li>
+<li>列表查询分页与缓存</li>
+<li>文件上传与下载</li>
+<li>SSE WebSocket 与长任务</li>
+<li>开发构建与生产部署</li>
+<li>Docker 与多个服务中的地址</li>
+<li>系统排错表与故障演练</li>
+<li>回到当前项目联调</li>
+<li>从 Mock 到真实接口</li>
+<li>练习与验收清单</li>
+<li>官方参考资料</li>
+</ol>
+<h2 id="一次联调到底连接了什么">一次联调到底连接了什么</h2>
+<p>先给你熟悉的 Java 视角。在 Spring Boot 中，一个接口可能经过 Filter、Controller、Service、Repository；浏览器只需要知道它公开的路径、参数、权限和返回值。Go 服务也一样。即使内部没有 Spring 容器，只要公开了同样的 HTTP 契约，前端就能调用。</p>
+<p>配套练习有三个正在工作的角色：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>角色</th>
+<th>地址或位置</th>
+<th>主要工作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>浏览器</td>
+<td>打开 <code>http://127.0.0.1:15173</code></td>
+<td>执行 Vue 或 React 页面，接收用户操作，调用 Fetch</td>
+</tr>
+<tr>
+<td>Vite 开发服务器</td>
+<td><code>127.0.0.1:15173</code></td>
+<td>提供开发页面和模块，把 <code>/api</code> 请求代理到后端</td>
+</tr>
+<tr>
+<td>Go 进程</td>
+<td><code>127.0.0.1:19090</code></td>
+<td>路由、JSON 解析、业务校验、内存存储、JSON 响应</td>
+</tr>
+</tbody>
+</table></div>
+<p>请求走向是：</p>
+<pre><code class="language-text">用户点击新增
+    ↓
+浏览器执行 fetch('/api/tasks', ...)
+    ↓
+浏览器请求 http://127.0.0.1:15173/api/tasks
+    ↓
+Vite 转发到 http://127.0.0.1:19090/api/tasks
+    ↓
+Go Handler → Service → 内存 Repository
+    ↓
+JSON 响应经 Vite 返回浏览器
+    ↓
+组件更新状态，页面显示新任务
+</code></pre>
+<p>注意，前端代码通常在浏览器执行。你在 <code>App.tsx</code> 或 <code>App.vue</code> 里写的 <code>fetch</code>，发送者是用户的浏览器；并不是你的开发终端代替用户发送。Vite 配置里的代理目标则由 Vite 所在的机器访问。这个区别会影响本机、Docker、远程服务器和手机访问的地址选择。</p>
+<p>这里还要区分三个“成功”。Go 编译成功表示程序能构建；后端接口返回正确表示服务端路径可用；页面上点击后显示了正确结果才表示这条前后端流程已连通。三者需要分别观察。</p>
+<h2 id="先约定接口再写页面">先约定接口再写页面</h2>
+<h3 id="把接口当成前后端共同使用的契约">把接口当成前后端共同使用的契约</h3>
+<p>不要只说“给我一个任务列表接口”。至少要确定下面这些信息：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>内容</th>
+<th>本练习的约定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>资源</td>
+<td>待办事项 Task</td>
+</tr>
+<tr>
+<td>路径前缀</td>
+<td><code>/api</code></td>
+</tr>
+<tr>
+<td>数据格式</td>
+<td>JSON，创建和修改需要 <code>Content-Type: application/json</code></td>
+</tr>
+<tr>
+<td>编号</td>
+<td>正整数，示例范围很小，前端使用 <code>number</code></td>
+</tr>
+<tr>
+<td>时间</td>
+<td>带时区的 RFC3339 字符串</td>
+</tr>
+<tr>
+<td>成功响应</td>
+<td>一般使用 <code>data</code>；列表额外返回 <code>meta.total</code></td>
+</tr>
+<tr>
+<td>错误响应</td>
+<td><code>error.code</code> 与 <code>error.message</code></td>
+</tr>
+<tr>
+<td>删除成功</td>
+<td>HTTP 204，没有响应体</td>
+</tr>
+<tr>
+<td>身份</td>
+<td>练习服务无登录，不能据此推断真实系统也无登录</td>
+</tr>
+</tbody>
+</table></div>
+<p>Task 的完整形状如下。创建时间由服务器生成，前端不自己填写编号或创建时间。</p>
+<pre><code class="language-ts">export interface Task {
+  id: number
+  title: string
+  done: boolean
+  createdAt: string
+}
+</code></pre>
+<p>典型 JSON：</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: 1,
+  &quot;title&quot;: &quot;读懂一次 HTTP 请求&quot;,
+  &quot;done&quot;: false,
+  &quot;createdAt&quot;: &quot;2026-11-26T03:00:00Z&quot;
+}
+</code></pre>
+<p>上面的时间只是格式示例。你真正运行服务时，会得到当次服务器时间。不要为了匹配文档去修改时间。</p>
+<h3 id="本练习提供的全部接口">本练习提供的全部接口</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求体</th>
+<th>成功响应</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/health</code></td>
+<td>无</td>
+<td><code>200 {"data":{"status":"ok"}}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/tasks</code></td>
+<td>无</td>
+<td><code>200 {"data":[...],"meta":{"total":N}}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/tasks</code></td>
+<td><code>{"title":"学习 Go"}</code></td>
+<td><code>201 {"data":Task}</code></td>
+</tr>
+<tr>
+<td>PATCH</td>
+<td><code>/api/tasks/{id}</code></td>
+<td><code>{"done":true}</code> 或 <code>{"title":"新标题"}</code></td>
+<td><code>200 {"data":Task}</code></td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/tasks/{id}</code></td>
+<td>无</td>
+<td><code>204</code>，无响应体</td>
+</tr>
+</tbody>
+</table></div>
+<p>这里没有 <code>GET /api/tasks/{id}</code>。列表中已经有练习所需的字段，查单条不是这套示例的公开接口。看到有 <code>{id}</code> 的修改路由，不代表所有 HTTP 方法都会自动可用。</p>
+<p>创建和修改遵守这些规则：标题去除首尾空白后需要有 1 至 120 个 Unicode 码点；PATCH 至少提供一个非 <code>null</code> 的 <code>title</code> 或 <code>done</code>。<code>done:false</code> 是有效修改。示例用 Go 指针字段解析 PATCH，字段缺失和 <code>null</code> 都表示这个字段没有提供；如果同时传 <code>{"title":null,"done":true}</code>，标题不会被修改，完成状态会被修改。</p>
+<p>错误例子：</p>
+<pre><code class="language-json">{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;validation_error&quot;,
+    &quot;message&quot;: &quot;具体的校验失败原因&quot;
+  }
+}
+</code></pre>
+<p>对调用方而言，HTTP 状态用于判断这一类请求结果，<code>code</code> 用于稳定识别具体错误，<code>message</code> 用于给人解释。前端不应该依靠中文提示里是否包含“标题”来判断错误类别。</p>
+<h3 id="统一外壳不是所有项目都必须采用的标准">统一外壳不是所有项目都必须采用的标准</h3>
+<p>本练习选择 <code>data</code>，是为了让学习过程一致。真实项目也可能直接返回数组，或使用 <code>{items,total}</code>。它们都可以成立，前提是契约清楚。前端必须读取真实接口返回的形状，不能把自己习惯的外壳强加给已有服务。</p>
+<p>例如：后端直接返回 <code>[{"id":1}]</code>，而前端写 <code>result.data</code>，得到的就是 <code>undefined</code>。这属于数据契约不一致，不能通过调整 CORS 解决。</p>
+<h2 id="第一个终端启动-go-后端">第一个终端启动 Go 后端</h2>
+<p>在 macOS 打开一个终端，输入：</p>
+<pre><code class="language-bash">cd "$(git rev-parse --show-toplevel)/docs/learning/examples/go-service"
+go version
+go run ./cmd/server
+</code></pre>
+<p>示例使用 Go 标准库，<code>go.mod</code> 声明 Go 1.22；可以使用兼容的更新版 Go。它不依赖 PostgreSQL、Redis、NATS，也没有要填写的数据库密码。<code>go run</code> 会编译并启动服务，终端保持运行是正常现象。看到监听地址 <code>127.0.0.1:19090</code> 后，先保留这个终端。</p>
+<p>再打开一个终端检查：</p>
+<pre><code class="language-bash">curl -i http://127.0.0.1:19090/api/health
+</code></pre>
+<p>预期状态是 <code>200 OK</code>，响应体中有：</p>
+<pre><code class="language-json">{&quot;data&quot;:{&quot;status&quot;:&quot;ok&quot;}}
+</code></pre>
+<p><code>-i</code> 让 curl 同时显示响应头。只看到一行 JSON 时，很容易漏掉真实状态、Content-Type 或跳转；联调早期建议保留它。</p>
+<p>如果 19090 被占用，可以先找出监听者：</p>
+<pre><code class="language-bash">lsof -nP -iTCP:19090 -sTCP:LISTEN
+</code></pre>
+<p>先确认那是什么进程，再决定是否停止。也可以在后端终端按 <code>Ctrl+C</code> 停掉本次练习服务，换端口重启：</p>
+<pre><code class="language-bash">ADDR=127.0.0.1:19091 go run ./cmd/server
+</code></pre>
+<p>但换端口之后，也必须把前端 Vite 的代理目标改为 <code>http://127.0.0.1:19091</code> 并重启 Vite。本篇下面继续使用默认 19090。</p>
+<h2 id="先用-curl-走完整个接口流程">先用 curl 走完整个接口流程</h2>
+<h3 id="读取空列表">读取空列表</h3>
+<p>在后端刚启动、没有其他练习操作时：</p>
+<pre><code class="language-bash">curl -i http://127.0.0.1:19090/api/tasks
+</code></pre>
+<p>预期：</p>
+<pre><code class="language-json">{&quot;data&quot;:[],&quot;meta&quot;:{&quot;total&quot;:0}}
+</code></pre>
+<p>空列表用 <code>[]</code> 表示。若真实接口可能返回 <code>null</code>，应在契约里说明并在边界处理，不能让组件一会儿收到数组、一会儿收到不明原因的 <code>null</code>。</p>
+<h3 id="创建一条任务">创建一条任务</h3>
+<pre><code class="language-bash">curl -i -X POST http://127.0.0.1:19090/api/tasks \
+  -H 'Content-Type: application/json' \
+  --data '{&quot;title&quot;:&quot;学习前后端联调&quot;}'
+</code></pre>
+<p>预期状态 <code>201 Created</code>，响应 <code>data</code> 中包含编号、标题、<code>done:false</code> 和创建时间。记住服务器返回的 <code>id</code>。如果这是空进程内的第一条记录，编号为 1；已有记录时应使用当次返回的编号。</p>
+<h3 id="修改任务">修改任务</h3>
+<p>下面假定你刚得到 <code>id=1</code>，如果不同，把 URL 最后的 1 换成真实编号：</p>
+<pre><code class="language-bash">curl -i -X PATCH http://127.0.0.1:19090/api/tasks/1 \
+  -H 'Content-Type: application/json' \
+  --data '{&quot;done&quot;:true}'
+</code></pre>
+<p>预期 <code>200</code>，返回的 <code>data.done</code> 为 <code>true</code>。再把它改回未完成：</p>
+<pre><code class="language-bash">curl -i -X PATCH http://127.0.0.1:19090/api/tasks/1 \
+  -H 'Content-Type: application/json' \
+  --data '{&quot;done&quot;:false}'
+</code></pre>
+<p>这一条对 Java、Go 开发者都很有价值：<code>false</code> 是需要保存的业务值。前端不能写 <code>if (done) body.done = done</code>，因为这样会漏掉 <code>false</code>。应检查 <code>done !== undefined</code>，或者直接传递 <code>{done}</code>。</p>
+<h3 id="再读列表并核对">再读列表并核对</h3>
+<pre><code class="language-bash">curl -i http://127.0.0.1:19090/api/tasks
+</code></pre>
+<p>应看到刚创建的任务及最新完成状态。修改接口返回了“成功”和下一次查询能读到结果，是两个可以互相印证的观察点。</p>
+<h3 id="删除任务">删除任务</h3>
+<pre><code class="language-bash">curl -i -X DELETE http://127.0.0.1:19090/api/tasks/1
+</code></pre>
+<p>预期 <code>204 No Content</code>。响应体为空是约定行为。前端若无条件调用 <code>response.json()</code>，这次会解析失败，虽然服务端实际上已经删除成功。</p>
+<p>再次查询列表，确认记录消失。再次删除相同编号，会得到 <code>404</code>；本练习没有把“不存在”也当作删除成功返回，这属于接口明确选择的语义。</p>
+<h3 id="顺手认识两个失败请求">顺手认识两个失败请求</h3>
+<p>空标题会被服务端拒绝：</p>
+<pre><code class="language-bash">curl -i -X POST http://127.0.0.1:19090/api/tasks \
+  -H 'Content-Type: application/json' \
+  --data '{&quot;title&quot;:&quot;   &quot;}'
+</code></pre>
+<p>预期 <code>400</code>，错误码为 <code>validation_error</code>。漏掉 JSON Content-Type 则是另一种错误：</p>
+<pre><code class="language-bash">curl -i -X POST http://127.0.0.1:19090/api/tasks \
+  --data '{&quot;title&quot;:&quot;学习 Go&quot;}'
+</code></pre>
+<p>curl 的这条命令会按普通表单形式发送；示例接口要求 JSON，因此预期 <code>415 Unsupported Media Type</code>。服务端在这里告诉你“正文的媒体类型不符合要求”，与“标题不合法”属于不同问题。</p>
+<p>做到这里，你已经证明后端的 CRUD 接口可以工作。接下来把同一套请求从浏览器发出。</p>
+<h2 id="第二个终端启动-vue-或-react">第二个终端启动 Vue 或 React</h2>
+<h3 id="启动-react-页面">启动 React 页面</h3>
+<p>保留 Go 后端终端，在另一个终端执行：</p>
+<pre><code class="language-bash">cd "$(git rev-parse --show-toplevel)/docs/learning/examples/react-web"
+node --version
+npm --version
+npm ci
+npm run dev
+</code></pre>
+<p><code>npm ci</code> 按锁文件恢复依赖。已有完整依赖时可以直接运行 <code>npm run dev</code>，但遇到依赖状态不一致时，先按锁文件恢复，比临时安装 <code>latest</code> 容易复现。</p>
+<p>浏览器打开：</p>
+<pre><code class="language-text">http://127.0.0.1:15173
+</code></pre>
+<h3 id="启动-vue-页面">启动 Vue 页面</h3>
+<p>先在 React 终端按 <code>Ctrl+C</code>，再执行：</p>
+<pre><code class="language-bash">cd "$(git rev-parse --show-toplevel)/docs/learning/examples/vue-web"
+npm ci
+npm run dev
+</code></pre>
+<p>仍然打开 <code>http://127.0.0.1:15173</code>。两套页面使用同一后端和同一套契约，因此你能直接比较它们怎样读取、创建、修改和删除同一种数据。</p>
+<p>两个前端的开发端口都固定为 15173，且启用 <code>strictPort</code>。一次运行一个；若端口被占用，Vite 会明确报错，避免静默跳到新端口，导致你打开的还是旧页面。固定端口也让 CORS 练习的来源地址更容易核对。<a href="https://vite.dev/config/server-options#server-port">Vite 端口选项</a></p>
+<h3 id="页面上应该完成什么">页面上应该完成什么</h3>
+<p>在页面中创建“理解 Vite 代理”，勾选完成，再取消勾选，最后删除。每一步都观察下面三处：页面结果、浏览器 Network、Go 后端终端的访问日志。之后刷新页面，确认界面重新从后端读取了数据。</p>
+<p>这里的“刷新后仍在”依赖 Go 进程仍在运行。浏览器刷新只重建页面，Go 进程的内存还在；Go 服务重启才会清空这个练习的记录。这能帮助你区分前端状态与后端存储。</p>
+<h2 id="开发代理为什么能把请求送到后端">开发代理为什么能把请求送到后端</h2>
+<h3 id="相对路径怎样变成完整-url">相对路径怎样变成完整 URL</h3>
+<p>浏览器当前页面是：</p>
+<pre><code class="language-text">http://127.0.0.1:15173/
+</code></pre>
+<p>页面写：</p>
+<pre><code class="language-ts">const response = await fetch('/api/tasks')
+</code></pre>
+<p>浏览器会请求 <code>http://127.0.0.1:15173/api/tasks</code>。这个地址首先到达 Vite。Vite 发现路径以 <code>/api</code> 开头，再转发给 Go。浏览器看到的页面与 API 地址来源相同，因此这条路线没有浏览器跨域读取的问题。</p>
+<p>两套练习前端的配置表达同一个意思；这里只展示与联调相关的字段，React 或 Vue 插件保留各自项目已有配置：</p>
+<pre><code class="language-ts">// vite.config.ts 中与联调相关的配置片段。
+export default defineConfig({
+  server: {
+    host: '127.0.0.1',
+    port: 15173,
+    strictPort: true,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:19090',
+        changeOrigin: true,
+      },
+    },
+  },
+})
+</code></pre>
+<p><code>target</code> 是 Vite 要访问的后端。<code>changeOrigin</code> 主要调整代理发往目标的 Host 等代理请求信息，不能把它理解成“服务端已经允许所有跨域”。本地页面不跨域的原因是浏览器请求了同源的 Vite，再由 Vite 进行服务端转发。<a href="https://vite.dev/config/server-options#server-proxy">Vite 开发代理</a></p>
+<h3 id="本练习为什么不配置-rewrite">本练习为什么不配置 rewrite</h3>
+<p>Go 的真实路径就是 <code>/api/tasks</code>，所以转发时保留 <code>/api</code>。如果配置了 <code>rewrite: path =&gt; path.replace(/^\/api/, '')</code>，Go 收到的会变成 <code>/tasks</code>，结果就是 <code>404</code>。</p>
+<p>只有后端真实路径不含这个前缀时才需要剥离。遇到 404 时，把“浏览器地址”“代理改写后地址”“Go 注册路由”并排写出来，往往很快就能找到不一致。</p>
+<h3 id="用-curl-单独验证代理">用 curl 单独验证代理</h3>
+<p>在 Vite 已经运行时：</p>
+<pre><code class="language-bash">curl -i http://127.0.0.1:15173/api/health
+</code></pre>
+<p>如果 19090 的健康检查成功，但 15173 的失败，问题更靠近 Vite 或代理。若两者都成功，但页面列表仍失败，就继续检查浏览器请求路径、数据解析或组件状态。这样可以避免在所有层同时猜原因。</p>
+<h3 id="环境变量应该放在哪一层">环境变量应该放在哪一层</h3>
+<p>如果你要让后端目标可配置，最简单的是让 Vite 配置读取一个仅开发服务器使用的环境变量。例如 <code>process.env.LEARN_API_TARGET</code>，并在启动命令前赋值；该示意需要你在配置中显式接入，不是示例当前默认支持的参数。</p>
+<p>浏览器需要的公开 API 基址，也可以通过 <code>import.meta.env.VITE_API_BASE</code> 获取。但 <code>VITE_</code> 前缀变量会进入客户端构建产物；只能放公开地址、公开开关，不能放数据库密码、模型密钥、管理员凭据。构建时注入的值也不会因为部署后修改服务器某个 <code>.env</code> 文件而自动改变，除非应用另有运行时配置读取机制。<a href="https://vite.dev/guide/env-and-mode">Vite 环境变量</a></p>
+<h2 id="用浏览器确认每一次请求">用浏览器确认每一次请求</h2>
+<h3 id="打开-network-面板">打开 Network 面板</h3>
+<p>Chrome 或 Edge 打开开发者工具，切到 Network，选择 Fetch/XHR，清空旧记录，再点击一次页面按钮。记录列表里最值得先看的是：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>你要回答的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Name 和 URL</td>
+<td>请求是否发到了预期路径，端口是否正确</td>
+</tr>
+<tr>
+<td>Method</td>
+<td>本来要 PATCH，是否误发成 GET 或 POST</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>是 200、400、401、404、500，还是根本没有 HTTP 响应</td>
+</tr>
+<tr>
+<td>Request Headers</td>
+<td>Content-Type、Cookie、Authorization 是否符合预期</td>
+</tr>
+<tr>
+<td>Payload</td>
+<td>实际发送的 JSON 是什么，字段名和类型是否正确</td>
+</tr>
+<tr>
+<td>Response</td>
+<td>真实响应内容，是否意外收到 HTML</td>
+</tr>
+<tr>
+<td>Timing</td>
+<td>卡在连接、等待服务端，还是下载响应体</td>
+</tr>
+<tr>
+<td>Initiator</td>
+<td>哪个源码位置发起请求，是否重复触发</td>
+</tr>
+</tbody>
+</table></div>
+<p>不要只盯着 Console 的一句 <code>Failed to fetch</code>。浏览器可能把网络、CORS、混合内容等问题表现成相似的 JavaScript 错误；Network、Console 的详细信息和服务端日志需要合起来看。</p>
+<h3 id="观察一次创建">观察一次创建</h3>
+<p>在输入框输入标题，点击新增。Network 中应该出现：</p>
+<pre><code class="language-text">Request URL: http://127.0.0.1:15173/api/tasks
+Request Method: POST
+Status Code: 201 Created
+Content-Type: application/json
+</code></pre>
+<p>Payload 应是一个 JSON 对象：</p>
+<pre><code class="language-json">{&quot;title&quot;:&quot;理解一次请求&quot;}
+</code></pre>
+<p>Response 中 <code>data.id</code> 是服务器分配的编号。若页面只显示你输入的标题，却没有来自服务端的编号或时间，你需要进一步确认它是不是仅更新了本地临时数组。</p>
+<h3 id="把浏览器请求复制成-curl">把浏览器请求复制成 curl</h3>
+<p>在 Network 中右键目标请求，选择 Copy as cURL，在终端重放。这样能保留浏览器实际使用的 URL、方法、请求头和请求体，减少“我明明发的是这个参数”的猜测。</p>
+<p>复制的请求可能带 Cookie、Bearer Token 或临时下载凭证。用于自己本机定位即可；向他人分享前删除这些值。真实密钥不要复制到学习文档、提交记录或群聊。</p>
+<p>还要记得 curl 不执行浏览器的同源安全限制。请求复制到 curl 后成功，只说明服务器对这条 HTTP 请求作出了响应；浏览器是否允许页面读取响应，还要回到浏览器确认。</p>
+<h2 id="从一次点击读懂整个闭环">从一次点击读懂整个闭环</h2>
+<p>以“创建任务”为例，可以在代码中对应到六步：</p>
+<ol>
+<li>输入框把内容写入组件状态。</li>
+<li>提交事件阻止默认表单跳转，检查空输入，设置提交中状态。</li>
+<li>API 函数把对象编码为 JSON，发送 POST。</li>
+<li>Go Handler 解析 JSON，Service 校验标题，Repository 分配编号并保存。</li>
+<li>Go 返回 <code>201</code> 和完整 Task，前端检查响应并解析数据。</li>
+<li>组件把真实返回的 Task 加入列表，清空输入，恢复按钮。</li>
+</ol>
+<p>前端点击“勾选完成”时，流程类似，只是发送 <code>{done:true}</code> 或 <code>{done:false}</code>。前端不应该从按钮文字推测后端完成状态，而应使用后端响应中的 <code>done</code>。</p>
+<p>你会遇到两种页面更新策略。较直观的学习方式是“请求成功后，用服务端返回值更新状态”；另一种是乐观更新，先改页面，请求失败再恢复。乐观更新能改善某些交互，但要额外处理回滚、连续点击与冲突。学习初期先看清服务端结果，再更新页面，更容易判断问题发生在哪一层。</p>
+<p>如果采用“创建成功后重新查询列表”，也能成立。需要注意创建成功而刷新列表失败是两个独立结果，提示应保留“创建已成功，列表刷新失败”，不能把已经发生的创建说成“新增失败”，诱导用户再次提交。</p>
+<h2 id="请求函数应该集中处理什么">请求函数应该集中处理什么</h2>
+<h3 id="为什么不在每个组件重复写-fetch">为什么不在每个组件重复写 fetch</h3>
+<p>最小页面当然可以直接写 Fetch。等你有多个接口时，把以下重复逻辑集中起来会更清楚：请求编码、状态码判断、响应解析、错误对象、取消信号。组件只负责“用户在做什么”和“页面显示什么”。</p>
+<p>配套 Vue、React 项目都把请求相关内容放在 <code>src/api.ts</code>，并在接口边界检查返回数据。下面是解释 Fetch 行为的独立示意，不要求你覆盖示例原有实现：</p>
+<pre><code class="language-ts">// 统一携带状态码的接口异常。
+class HttpError extends Error {
+  // 创建可供页面识别的接口异常。
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+// 检查未知值是否为普通可索引对象。
+function isRecord(value: unknown): value is Record&lt;string, unknown&gt; {
+  return typeof value === 'object' &amp;&amp; value !== null &amp;&amp; !Array.isArray(value)
+}
+
+// 发送请求并保留空响应与错误响应的区别。
+async function request(path: string, init: RequestInit = {}): Promise&lt;unknown&gt; {
+  const response = await fetch(path, init)
+  if (response.status === 204) return undefined
+
+  const text = await response.text()
+  let payload: unknown
+  try {
+    payload = text ? JSON.parse(text) : undefined
+  } catch {
+    throw new HttpError(response.status, 'invalid_response', '服务返回了非 JSON 内容')
+  }
+
+  if (!response.ok) {
+    const detail = isRecord(payload) &amp;&amp; isRecord(payload.error)
+      ? payload.error
+      : undefined
+    throw new HttpError(
+      response.status,
+      typeof detail?.code === 'string' ? detail.code : 'http_error',
+      typeof detail?.message === 'string' ? detail.message : `请求失败 ${response.status}`,
+    )
+  }
+  return payload
+}
+</code></pre>
+<p>示意选择先读文本再解析，能明确处理没有响应体的情况。若代理返回了 HTML 错误页，会给出非 JSON 错误；排查时仍应去 Network 查看原始状态和内容。真正项目可以进一步区分“成功但返回格式错误”和“失败且返回非 JSON”，让异常保留更多诊断信息。</p>
+<h3 id="fetch-不会自动把-400-或-500-变成异常">Fetch 不会自动把 400 或 500 变成异常</h3>
+<p><code>fetch</code> 收到 HTTP 400、404 或 500 时，通常仍会返回一个 Response。必须显式判断 <code>response.ok</code> 或 <code>status</code>；网络连接失败、取消等才进入相应的异常路径。页面只写 <code>try/catch</code> 而不检查状态，会把业务失败当成成功。<a href="https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#handling_the_response">MDN Fetch 响应处理</a></p>
+<p>请求体则要正确编码：</p>
+<pre><code class="language-ts">const result = await request('/api/tasks', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ title: '理解 JSON 请求体' }),
+})
+</code></pre>
+<p><code>body: {title:'...'}</code> 不是 JSON 编码；普通对象不能靠 TypeScript 类型声明变成 JSON。反过来，已经是字符串的 JSON 也不应再次 <code>JSON.stringify</code>，否则服务端收到的是 JSON 字符串，而不是对象。</p>
+<h3 id="axios-与-fetch-怎样选择">Axios 与 Fetch 怎样选择</h3>
+<p>Fetch 是浏览器内置 API，不需要安装请求库；Axios 是额外依赖，常见用法中会帮你序列化对象、转换响应，并默认按状态拒绝部分错误响应，还提供拦截器等组织方式。它们最后都遵守浏览器网络规则，都需要处理请求状态、权限和数据契约，Axios 也不能自动解决 CORS。</p>
+<p>学习这套示例先使用 Fetch，便于看到浏览器原生行为。加入已有使用 Axios 的团队项目时，可以遵从项目封装，无需为了个人偏好再建立第二套请求入口。默认行为和可配置项以具体安装版本的 <a href="https://axios-http.com/docs/intro">Axios 官方文档</a> 为准。</p>
+<h2 id="请求状态与并发竞态">请求状态与并发竞态</h2>
+<h3 id="最少要表达四种页面情况">最少要表达四种页面情况</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>页面行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正在首次加载</td>
+<td>显示加载提示，不把未知数据渲染成空列表结论</td>
+</tr>
+<tr>
+<td>加载成功但没有记录</td>
+<td>显示“暂无任务”等空状态</td>
+</tr>
+<tr>
+<td>加载成功且有记录</td>
+<td>显示列表和操作</td>
+</tr>
+<tr>
+<td>请求失败</td>
+<td>显示可理解的错误，提供重试或保留原数据</td>
+</tr>
+</tbody>
+</table></div>
+<p>提交还需要单独的 <code>submitting</code> 状态。列表已经显示时，点“新增”不一定要把整页重新变成白屏；只禁用提交按钮并显示正在提交通常更清楚。单行修改也可以按任务编号分别跟踪，让其他行继续可用。</p>
+<h3 id="finally-应该恢复按钮">finally 应该恢复按钮</h3>
+<pre><code class="language-ts">// 展示创建操作的状态边界，省略框架具体状态赋值方式。
+async function submitTask(): Promise&lt;void&gt; {
+  if (submitting) return
+  submitting = true
+  errorMessage = ''
+  try {
+    await createTask(title)
+    title = ''
+  } catch (error) {
+    errorMessage = error instanceof Error ? error.message : '请求失败'
+  } finally {
+    submitting = false
+  }
+}
+</code></pre>
+<p>这段是流程伪代码，<code>submitting</code>、<code>title</code>、<code>createTask</code> 等由你的组件提供。React 使用状态 setter，Vue 使用 <code>ref.value</code> 或响应式对象，不要把示意中的普通变量赋值直接当作两框架通用的完整组件。</p>
+<h3 id="取消读取与取消业务不是同一回事">取消读取与取消业务不是同一回事</h3>
+<p>页面切走时，可以使用 AbortController 取消不再需要的读取：</p>
+<pre><code class="language-ts">const controller = new AbortController()
+const pending = fetch('/api/tasks', { signal: controller.signal }).catch(error =&gt; {
+  if (error instanceof DOMException &amp;&amp; error.name === 'AbortError') return
+  throw error
+})
+controller.abort()
+await pending
+</code></pre>
+<p>在 React 的 Effect 清理函数、Vue 的卸载或 watcher 清理中调用 <code>abort</code>，可以避免过期读取继续占用浏览器资源或更新已离开的页面。捕获时把预期取消和真正失败区分开，不需要给用户弹出“取消读取失败”的提示。<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController">MDN AbortController</a></p>
+<p>但是，中断一个 POST 的浏览器等待，并不保证服务器撤销已经完成的写入。取消后若不确定创建是否发生，应重新查询或依据业务请求编号核对；不能凭前端的 AbortError 断言“服务端没有执行”。真实支付、设备动作等操作尤其需要服务端的状态查询或幂等机制来确认。</p>
+<h3 id="搜索时为什么会显示旧结果">搜索时为什么会显示旧结果</h3>
+<p>用户先搜索 A，立即又搜索 B。B 的结果先返回，页面显示 B；A 的慢请求随后返回，如果直接覆盖状态，页面又变成 A。解决方式可以是取消旧读取，再使用递增请求序号确认“这仍是最新查询”。</p>
+<pre><code class="language-ts">let latestSearch = 0
+
+// 只允许最近一次查询更新页面，示意接口不属于配套后端。
+async function searchTasks(keyword: string): Promise&lt;void&gt; {
+  const current = ++latestSearch
+  const result = await fetchSearchResult(keyword)
+  if (current !== latestSearch) return
+  showSearchResult(result)
+}
+</code></pre>
+<p>配套后端没有搜索路由，这段用于解释真实列表页面常见的时序问题。实现时，错误提示和 loading 的恢复也要服从相同请求序号，避免旧请求错误覆盖新请求的成功。</p>
+<h3 id="防重复点击不等于服务端幂等">防重复点击不等于服务端幂等</h3>
+<p>禁用按钮能减少重复提交，但网络重试、多个标签页或用户再次发起仍可能重复写入。业务若要求“同一请求只创建一次”，需要服务端约定幂等键、作用域和保存期限。待办示例没有这个契约，重复 POST 就会创建多条记录。不要在请求封装中自动重试所有 POST。</p>
+<h2 id="直接跨域与-cors">直接跨域与 CORS</h2>
+<h3 id="什么叫不同来源">什么叫不同来源</h3>
+<p>来源由协议、主机和端口共同决定。下面的页面来源都不相同：</p>
+<pre><code class="language-text">http://127.0.0.1:15173
+http://127.0.0.1:19090
+http://localhost:15173
+https://127.0.0.1:15173
+</code></pre>
+<p>所以从 15173 页面直接 Fetch 到 19090，是跨来源访问。<code>localhost</code> 和 <code>127.0.0.1</code> 虽然经常指向同一台机器，也不是相同的主机名。学习时统一使用 <code>127.0.0.1</code>，减少来源与 Cookie 混用造成的困惑。<a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy">MDN 同源策略</a></p>
+<h3 id="用本练习做一次直接跨域">用本练习做一次直接跨域</h3>
+<p>停止 Go 后端，带显式允许的页面来源重启：</p>
+<pre><code class="language-bash">cd "$(git rev-parse --show-toplevel)/docs/learning/examples/go-service"
+CORS_ORIGIN=http://127.0.0.1:15173 go run ./cmd/server
+</code></pre>
+<p>注意服务重启后内存数据清空。保留 Vite 页面，在这个页面的 Console 执行：</p>
+<pre><code class="language-js">fetch('http://127.0.0.1:19090/api/tasks')
+  .then(response =&gt; response.json())
+  .then(console.log)
+</code></pre>
+<p>这是浏览器直接跨域读取，与页面原有通过 Vite 的同源请求是两条不同的网络路线。Go 响应里会出现允许这个精确来源的 <code>Access-Control-Allow-Origin</code>。</p>
+<h3 id="json-post-为什么会先出现-options">JSON POST 为什么会先出现 OPTIONS</h3>
+<p>跨域 JSON POST 使用的 <code>Content-Type: application/json</code> 不属于 CORS 简单请求允许的媒体类型，浏览器通常会先进行预检。PATCH、DELETE 这类方法或自定义请求头也可能触发预检。预检的意思是：浏览器先问服务端是否允许这个来源使用这个方法和这些头，再决定是否发送实际请求。<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#preflighted_requests">MDN CORS 预检</a></p>
+<p>用 curl 看服务端预检响应：</p>
+<pre><code class="language-bash">curl -i -X OPTIONS http://127.0.0.1:19090/api/tasks \
+  -H 'Origin: http://127.0.0.1:15173' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type'
+</code></pre>
+<p>在上述 CORS 配置下，预期 <code>204</code>，相关响应头包括：</p>
+<pre><code class="language-text">Access-Control-Allow-Origin: http://127.0.0.1:15173
+Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS
+Access-Control-Allow-Headers: Content-Type
+Vary: Origin
+</code></pre>
+<p>这条 curl 用于查看服务端头部，浏览器是否通过预检，最终仍应看浏览器 Network。浏览器可能缓存预检许可，因此每次操作不一定都重新出现一条 OPTIONS。</p>
+<h3 id="学习服务的-cors-开放范围">学习服务的 CORS 开放范围</h3>
+<p>示例默认 <code>CORS_ORIGIN</code> 为空，不开放直接跨域；推荐的 Vite 代理路线仍可使用。显式设置后，仅接受一个精确来源，其他带 Origin 的来源返回 <code>403 origin_denied</code>。示例只声明 <code>Content-Type</code> 为允许的请求头，没有启用跨域 Cookie 凭据，也没有声明 <code>Authorization</code> 头。</p>
+<p>因此，把后文真实项目的 Bearer 或 Cookie 代码直接套进本示例的跨域模式，需要另行设计相应契约，不能认为设置一个来源变量就包含了所有认证功能。</p>
+<h3 id="三个常见误区">三个常见误区</h3>
+<p><code>mode:'no-cors'</code> 不会让你正常读取一个原本被 CORS 拒绝的 JSON 接口；得到的 opaque 响应不能像普通 API 结果那样读取。关闭浏览器安全限制也无法验证真实用户的使用路径。把 <code>Access-Control-Allow-Origin</code> 写到前端请求头里，同样不能代替服务器的响应许可。</p>
+<p>CORS 主要约束浏览器是否允许网页读取跨来源响应，不是身份认证。部分跨站请求仍可能到达并改变服务器状态；不能用“没开放 CORS”替代授权或 CSRF 防护。写接口在服务端继续核验调用者及其权限。</p>
+<h2 id="登录-cookie-与-bearer-token">登录 Cookie 与 Bearer Token</h2>
+<p>本节讲真实业务系统常见做法，配套待办服务没有实现这些登录接口。</p>
+<h3 id="cookie-会话怎样工作">Cookie 会话怎样工作</h3>
+<p>典型流程：浏览器提交登录信息，服务端验证后通过 <code>Set-Cookie</code> 签发会话；后续浏览器按 Cookie 规则自动附带它；网关或服务端解析会话，得到真实用户身份。</p>
+<p>同源 Fetch 默认会发送符合条件的同源 Cookie。所以使用 <code>/api/...</code> 与反向代理，往往能直接沿用浏览器会话。<code>HttpOnly</code> 表示页面 JavaScript 不能通过 <code>document.cookie</code> 读取这个 Cookie，不代表浏览器不能在请求中自动发送它。<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#attributes">MDN Cookie 属性</a></p>
+<p>跨来源使用 Cookie 时，前端通常还需要 <code>credentials:'include'</code>，服务端需要允许具体来源及凭据；Cookie 的 Domain、Path、SameSite、Secure 等条件也必须满足。<code>include</code> 不能强行绕过 Cookie 本身的限制或浏览器的第三方 Cookie 策略。</p>
+<pre><code class="language-ts">// 跨来源 Cookie 调用示意，配套待办服务不提供此接口。
+const response = await fetch('https://api.example.test/api/session', {
+  credentials: 'include',
+})
+</code></pre>
+<p>带凭据的跨域响应不能简单使用 <code>Access-Control-Allow-Origin:*</code>。而且“跨来源”和“跨站”是不同概念：端口影响 origin；SameSite 使用的站点判断有另一套规则，不能仅凭端口不同就推断 Cookie 一定不会发送。</p>
+<h3 id="bearer-token-怎样工作">Bearer Token 怎样工作</h3>
+<p>Bearer 常见于 API 客户端或某些前端登录方案：调用方显式添加 Authorization 请求头。</p>
+<pre><code class="language-ts">// Token 由既有登录流程提供，不把真实值写进源码。
+const response = await fetch('/api/profile', {
+  headers: { Authorization: `Bearer ${accessToken}` },
+})
+</code></pre>
+<p>HTTP 头里叫 <code>Authorization</code>，不是把 <code>Bearer ...</code> 放入普通 JSON 正文就会被认证。跨域场景中，这个请求头还需要相应的预检许可。Token 的安全保存、刷新、退出和失效处理都属于登录设计，不是随手加一个请求头就完成了。</p>
+<p>不要把管理员或自动化长效密钥写进 <code>VITE_</code> 变量，也不要为了联调方便把真实令牌硬编码进组件。浏览器源码和网络请求都能被使用者查看；公开前端无法替服务端保管机密。</p>
+<h3 id="怎样区分-401-与-403">怎样区分 401 与 403</h3>
+<p>401 通常意味着未认证或会话失效，需要检查是否登录、请求有没有带凭据、会话是否过期。403 通常意味着服务端拒绝这项操作；可能是权限不足，也可能是接口自己的来源或状态约束。最终要结合错误码和服务端契约判断，不能见到所有 403 都让用户重新登录。</p>
+<p>真实系统还可能要求首次登录改密、额外确认或租约，不能把“用户已经登录”理解成“所有写操作都被允许”。登录入口可以统一处理会话失效，业务组件继续解释本业务拒绝原因。</p>
+<h3 id="csrf-为什么与-cookie-有关">CSRF 为什么与 Cookie 有关</h3>
+<p>浏览器会自动附带 Cookie，攻击页面可能诱导浏览器发出用户未打算执行的请求。服务端常见保护包括合适的 SameSite 策略、CSRF Token、Origin 核验等，具体组合取决于部署方式。认证和权限校验仍要保留。这里理解它与自动附带凭据之间的关系即可，进入已有项目时遵从项目当前机制，不为练习临时关闭保护。<a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/CSRF">MDN CSRF</a></p>
+<h2 id="字段类型和序列化边界">字段类型和序列化边界</h2>
+<h3 id="json-不是-java-对象也不是-go-结构体">JSON 不是 Java 对象也不是 Go 结构体</h3>
+<p>JSON 只有对象、数组、字符串、数值、布尔值和 <code>null</code> 等有限类型。Go 的 <code>time.Time</code>、Java 的 <code>Instant</code>、Python 的 <code>datetime</code> 需要编码为约定形式，浏览器收到字符串后不会自动变成 Date 实例。</p>
+<p>本练习里：</p>
+<pre><code class="language-ts">const when = new Date(task.createdAt)
+const localText = when.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
+</code></pre>
+<p>这会把带时区的服务端时间解析为一个时间点，再按上海时区显示。不要把一个已经带 <code>Z</code> 的时间手动加八小时后，再交给本地时区格式化，否则可能重复换算。</p>
+<p>如果后端返回时间戳，必须写清楚单位。秒与毫秒相差 1000 倍，<code>new Date()</code> 的数字参数按毫秒解释。字段名、文档和样例应该共同表达这个单位。</p>
+<h3 id="java-的-long-传到-javascript-可能失真">Java 的 long 传到 JavaScript 可能失真</h3>
+<p>Java、Go 服务经常使用 64 位整数编号。JavaScript <code>number</code> 能准确表示的整数范围有界，最大安全整数为 <code>9007199254740991</code>。超过这个范围的雪花编号若以 JSON number 返回，在普通 JSON 解析后可能已经失去精度；之后转成字符串也无法找回原编号。<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER">MDN 最大安全整数</a></p>
+<p>这类编号通常应在接口边界约定为字符串，例如 <code>"id":"1930000000000000001"</code>，前端保留字符串，不做算术。待办练习只有小范围递增编号，因此使用 number；不要据此为所有真实业务编号统一选 number。</p>
+<h3 id="金额与精度">金额与精度</h3>
+<p>如果接口要处理金额，先约定单位和精度，比如“分的整数”或十进制字符串；不要把显示用的小数随意当作精确计算依据。Java BigDecimal、Python Decimal 和 Go 的业务金额类型，不会自动在 JSON 中获得跨语言精度保证。</p>
+<h3 id="null-空字符串与未提供是三种含义">null 空字符串与未提供是三种含义</h3>
+<pre><code class="language-json">{}
+</code></pre>
+<pre><code class="language-json">{&quot;title&quot;:null}
+</code></pre>
+<pre><code class="language-json">{&quot;title&quot;:&quot;&quot;}
+</code></pre>
+<p>它们在某个接口里可能分别表示“不改标题”“清空标题”“非法空标题”，也可能按接口规则合并处理。必须由接口定义，不能凭语言默认值猜测。本练习的 PATCH 将缺失与 null 都视为未提供，空字符串则会进入标题校验并失败。</p>
+<p>JavaScript 的 <code>undefined</code> 也不是 JSON 值。对象属性值为 <code>undefined</code> 时，<code>JSON.stringify</code> 会省略该属性。这能表达“没有提供”，但如果组件误把必填值变成 undefined，服务端就看不到你以为已发送的字段。</p>
+<h3 id="typescript-不会自动检查后端-json">TypeScript 不会自动检查后端 JSON</h3>
+<pre><code class="language-ts">const body = await response.json() as { data: Task[] }
+</code></pre>
+<p>这只是向编译器作了一个断言，没有验证网络数据。即使后端返回 <code>{"data":"oops"}</code>，断言本身也不会报错。真实验证可以使用手写类型守卫，或在项目需要时采用运行时 Schema 库。</p>
+<p>配套前端在 API 边界检查 Task 的关键字段，帮助你看到“编译通过”与“运行时收到正确数据”的区别。中大型系统还可以从 OpenAPI 或共享 Schema 生成部分类型，但生成代码与服务端真实版本仍要保持一致。</p>
+<h2 id="参数校验与错误契约">参数校验与错误契约</h2>
+<h3 id="前端校验与服务端校验各有用途">前端校验与服务端校验各有用途</h3>
+<p>输入为空时前端立即提示，能减少一次等待；服务器再次校验，是因为请求也可能来自脚本、其他客户端或旧版本页面。两者不是重复劳动：前端服务于交互，服务端负责真实业务边界。</p>
+<p>待办示例会拒绝未知字段、错误 JSON 类型和第二个 JSON 值。比如 <code>{"titel":"..."}</code> 不是把 title 拼错后悄悄创建空任务，而是明确报错。这样能尽早暴露前后端字段不一致。</p>
+<h3 id="状态码排错表">状态码排错表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>状态</th>
+<th>本练习或常见系统中的解释</th>
+<th>优先检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>查询或修改成功</td>
+<td>数据结构和页面更新</td>
+</tr>
+<tr>
+<td>201</td>
+<td>创建成功</td>
+<td>使用服务端分配的 id</td>
+</tr>
+<tr>
+<td>204</td>
+<td>操作成功，无正文</td>
+<td>不调用 JSON 解析</td>
+</tr>
+<tr>
+<td>400</td>
+<td>JSON、编号或业务参数不合法</td>
+<td>Payload、字段名、类型、错误码</td>
+</tr>
+<tr>
+<td>401</td>
+<td>常见于真实系统未登录</td>
+<td>会话、Cookie、Authorization</td>
+</tr>
+<tr>
+<td>403</td>
+<td>请求被拒绝</td>
+<td>来源、权限和业务状态</td>
+</tr>
+<tr>
+<td>404</td>
+<td>路径或资源不存在</td>
+<td>URL、rewrite、编号</td>
+</tr>
+<tr>
+<td>405</td>
+<td>已知路径不接受这个方法</td>
+<td>Method、Allow 响应头</td>
+</tr>
+<tr>
+<td>413</td>
+<td>请求体超过大小限制</td>
+<td>上传大小、代理和后端限制</td>
+</tr>
+<tr>
+<td>415</td>
+<td>媒体类型不符</td>
+<td>Content-Type 与实际编码</td>
+</tr>
+<tr>
+<td>409</td>
+<td>常见于真实系统的版本或状态冲突</td>
+<td>最新版本和并发修改</td>
+</tr>
+<tr>
+<td>429</td>
+<td>常见于限流</td>
+<td>Retry-After、调用频率</td>
+</tr>
+<tr>
+<td>500</td>
+<td>服务端内部处理错误</td>
+<td>服务端错误日志和请求关联</td>
+</tr>
+<tr>
+<td>502 或 504</td>
+<td>代理无法获得有效上游响应或等待超时</td>
+<td>代理目标、上游进程、耗时</td>
+</tr>
+</tbody>
+</table></div>
+<p>401、409、429 等用于认识真实业务接口，待办示例没有实现对应的认证、版本冲突和限流功能。不要拿这些状态去推断示例里存在相应中间件。</p>
+<h3 id="错误信息保留到哪一层">错误信息保留到哪一层</h3>
+<p>通用请求函数应保留状态码、稳定错误码和可读提示。页面决定是否显示输入错误、引导登录、重新查询，或者提示稍后重试。服务端内部堆栈、数据库连接串和凭据不应直接返回给浏览器。</p>
+<p>当请求返回 500 时，前端看到“服务处理失败”已经足够指导用户；开发者通过服务端日志找到具体错误。真实系统可以让响应和日志携带同一个请求关联编号，方便定位，但不要为本次简单练习额外建立一整套观测平台。</p>
+<h2 id="列表查询分页与缓存">列表查询分页与缓存</h2>
+<h3 id="练习列表是完整列表">练习列表是完整列表</h3>
+<p>当前 <code>GET /api/tasks</code> 返回进程中的全部待办，<code>meta.total</code> 是数组长度，没有实现 page、limit、keyword 等参数。即使你给它拼接 <code>?page=2</code>，也不能据此认为后端自动分页了。</p>
+<p>真实业务扩展分页前，前后端需要共同决定参数和语义，例如：页码从 0 还是 1 开始，最大条数，排序字段，total 是否精确，筛选条件改变后是否回到第一页。先明确这些，才能写出一致的分页组件。</p>
+<h3 id="用-urlsearchparams-编码查询参数">用 URLSearchParams 编码查询参数</h3>
+<p>下面是扩展接口示意：</p>
+<pre><code class="language-ts">const query = new URLSearchParams({
+  page: '1',
+  pageSize: '20',
+  keyword: '学习 Go',
+})
+const path = `/api/tasks?${query.toString()}`
+</code></pre>
+<p>这样中文、空格和保留字符会按 URL 查询规则编码。路径里的资源编号使用 <code>encodeURIComponent</code>；不要把完整 URL 都丢进去编码，也不要用字符串拼接未经处理的用户输入。</p>
+<h3 id="筛选状态应该能解释当前结果">筛选状态应该能解释当前结果</h3>
+<p>用户切换筛选条件后，组件必须用同一组条件发请求和解释返回值。缓存键至少包含影响结果的查询参数；按用户或客户隔离的数据也不能共用一个全局缓存键。否则你可能看到“请求成功，列表却属于另一个筛选条件”的问题。</p>
+<h3 id="缓存怎样影响联调">缓存怎样影响联调</h3>
+<p>浏览器缓存、Service Worker、前端查询缓存和代理缓存是不同层。Network 中的 <code>from memory cache</code> 与组件状态里复用旧结果也不一样。排查时可以先使用开发者工具 Disable cache 并刷新，确认网络请求实际发生；如果根本没有请求，要检查应用自己的缓存和触发条件。</p>
+<p>生产缓存策略按接口语义设计。用户会话、权限和实时状态不能仅为了减少请求而随意长期缓存。待办示例没有提供离线缓存或 Service Worker。</p>
+<h2 id="文件上传与下载">文件上传与下载</h2>
+<p>本节是扩展知识，配套后端没有上传或下载接口。</p>
+<h3 id="浏览器上传文件通常用-formdata">浏览器上传文件通常用 FormData</h3>
+<pre><code class="language-ts">// 上传示意接口，file 由文件输入框提供。
+const form = new FormData()
+form.append('file', file)
+form.append('description', '现场照片')
+
+const response = await fetch('/api/files', {
+  method: 'POST',
+  body: form,
+})
+</code></pre>
+<p>发送 FormData 时不要手工写一个不带 boundary 的 <code>Content-Type: multipart/form-data</code>，浏览器会为本次正文生成正确边界。正文编码与服务端解析方式必须对应，JSON 的 request helper 如果总是强行加 JSON 头，就不适合原样复用来传文件。<a href="https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_FormData_Objects">MDN FormData</a></p>
+<p>服务端还要约定字段名、类型、大小限制、返回的文件引用和后续使用权限。浏览器选择了图片扩展名，并不证明服务端已经收到有效图片；文件类型和权限仍由服务端判断。</p>
+<h3 id="下载也有两种常见路线">下载也有两种常见路线</h3>
+<p>简单下载链接可以让浏览器直接导航或点击；如果需要程序处理结果，可以 Fetch 成 Blob，再创建临时对象 URL。处理结束后释放对象 URL，避免长时间保留大文件内存。</p>
+<p>跨来源使用自定义下载文件名等响应头时，若页面 JavaScript 需要读取该头，服务端可能还需要通过 CORS 显式暴露它。用 Cookie 的同源下载链接与需要手工 Authorization 的下载流程也不同，不能简单把所有下载都换成 <code>&lt;a&gt;</code>。</p>
+<p>对象存储预签名地址是另一种契约：签名可能绑定 Host、路径、查询参数、方法和有效期。擅自改域名或代理改写路径，可能导致签名失败。真实项目已有对象访问路径时，沿用其权限和签名逻辑，避免自己拼接存储地址。</p>
+<h2 id="sse-websocket-与长任务">SSE WebSocket 与长任务</h2>
+<h3 id="普通请求与持续消息怎样选择">普通请求与持续消息怎样选择</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>常见用途</th>
+<th>需要考虑的边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>普通 HTTP</td>
+<td>查询、保存、提交一次操作</td>
+<td>一次请求得到一次响应</td>
+</tr>
+<tr>
+<td>轮询</td>
+<td>查看异步任务状态</td>
+<td>轮询间隔、停止条件和取消</td>
+</tr>
+<tr>
+<td>SSE</td>
+<td>服务端持续推送文本事件</td>
+<td>事件编号、重连、代理缓冲、认证</td>
+</tr>
+<tr>
+<td>WebSocket</td>
+<td>双向持续通信</td>
+<td>握手、心跳、断线重连、消息顺序和权限</td>
+</tr>
+</tbody>
+</table></div>
+<p>待办 CRUD 不需要长连接，因此示例没有加入 SSE 或 WebSocket。了解它们是为了阅读当前项目的聊天、语音与状态推送，不是每个页面都要使用。</p>
+<h3 id="接口受理与任务完成要分开">接口受理与任务完成要分开</h3>
+<p>一个真正耗时的任务可能先返回 <code>202 Accepted</code> 和任务编号，随后通过查询或事件得到 running、succeeded、failed 等状态。HTTP 请求已成功受理，只说明任务进入处理流程，不能直接把页面显示成“物理执行完成”。</p>
+<p>前端要知道“哪个任务”“当前真实状态”“何时停止等待”“失败如何解释”。这在设备平台尤其重要：消息发出去、Bot 接手、设备 ACK、物理动作完成可能是不同事件。读取状态要按后端当前契约，不从聊天文字猜完成状态。</p>
+<h3 id="长连接也需要代理配置">长连接也需要代理配置</h3>
+<p>WebSocket 开发代理通常需要 <code>ws:true</code>；生产反向代理需要支持 Upgrade。SSE 常需要调整代理缓冲和超时，否则服务端逐条发出，浏览器却等很久才一次性看到。</p>
+<p>原生 EventSource 的接口形式也不同于 Fetch，它不提供与 Fetch 完全相同的任意请求头配置。需要 Bearer 认证时，不能假定复制普通 Fetch 的选项就能工作；可以按项目既有 Cookie 或流式 Fetch 方案接入。<a href="https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events">MDN SSE</a>、<a href="https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API">MDN WebSocket</a></p>
+<h2 id="开发构建与生产部署">开发构建与生产部署</h2>
+<h3 id="npm-run-dev-与-npm-run-build-做的事不同">npm run dev 与 npm run build 做的事不同</h3>
+<p><code>npm run dev</code> 启动 Vite，提供模块开发和热更新，也启用开发代理。<code>npm run build</code> 生成静态资源，通常放在 <code>dist</code>。静态文件本身不会启动 Go，也不会自动带上一个 Vite 开发代理进程。</p>
+<p>在任意一套练习前端目录执行：</p>
+<pre><code class="language-bash">npm run typecheck
+npm run build
+</code></pre>
+<p>类型检查与构建通过，表示代码能按当前工具链转换；真实联调还需要启动服务，用浏览器完成交互。<code>vite preview</code> 用于本地预览构建结果，不能当作完整生产部署方案；开发代理的契约也应与真正部署入口分别检查。<a href="https://vite.dev/guide/build">Vite 构建</a>、<a href="https://vite.dev/guide/static-deploy">Vite 静态部署</a></p>
+<h3 id="推荐理解一个域名入口">推荐理解一个域名入口</h3>
+<p>常见部署拓扑是：</p>
+<pre><code class="language-text">浏览器访问 https://app.example.test
+    ├── /          → 静态页面和 JS CSS
+    └── /api/...   → 反向代理 → Go 或 Java 服务
+</code></pre>
+<p>前端继续请求 <code>/api/tasks</code>，后端放在哪里由入口代理决定。这样前端不用写死内网服务地址，浏览器 Cookie 与同源策略也更容易统一。</p>
+<p>下面只是一份解释路径保留关系的 Nginx 示意，配套目录未部署它：</p>
+<pre><code class="language-nginx">server {
+    listen 80;
+    root /usr/share/nginx/html;
+
+    location /api/ {
+        proxy_pass http://go-service:19090;
+        proxy_set_header Host $host;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+</code></pre>
+<p>这里 <code>proxy_pass</code> 没有附带替换用的 URI，<code>/api</code> 路径会保留。Nginx 中是否带 URI、location 如何匹配，会改变转发路径；修改时对照 <a href="https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass">Nginx proxy_pass 官方说明</a>。</p>
+<h3 id="为什么刷新子路由会-404">为什么刷新子路由会 404</h3>
+<p>单页应用可能由客户端路由处理 <code>/tasks/123</code>。页面内点击时由 JavaScript 切换，服务器没有收到新的 HTML 请求；直接刷新这个地址时，服务器需要把非 API 页面路径回退到入口 HTML。静态资源和 API 请求却不应随意回退成 HTML，否则会出现脚本或 JSON 解析器读到首页的问题。</p>
+<p>本练习没有引入客户端路由；进入有路由的项目时，再核对部署入口的 fallback 规则。</p>
+<h3 id="https-与混合内容">HTTPS 与混合内容</h3>
+<p>生产页面为 HTTPS 时，浏览器可能拦截页面对不安全 HTTP 资源的访问。Go 能在本机被 curl 访问，不代表 HTTPS 页面能直接访问它。应统一经受信任的 HTTPS 入口转发，并正确处理证书与上游协议，不能靠把浏览器安全选项关掉交付。</p>
+<h2 id="docker-与多个服务中的地址">Docker 与多个服务中的地址</h2>
+<h3 id="localhost-总是相对于执行者">localhost 总是相对于执行者</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>执行者</th>
+<th><code>localhost</code> 或 <code>127.0.0.1</code> 指向什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mac 上的浏览器</td>
+<td>用户这台 Mac</td>
+</tr>
+<tr>
+<td>Mac 上启动的 Vite</td>
+<td>这台 Mac</td>
+</tr>
+<tr>
+<td>容器里的 Go</td>
+<td>该容器自身</td>
+</tr>
+<tr>
+<td>容器里的 Nginx</td>
+<td>该 Nginx 容器自身</td>
+</tr>
+<tr>
+<td>同事电脑上的浏览器</td>
+<td>同事自己的电脑</td>
+</tr>
+</tbody>
+</table></div>
+<p>所以容器里的 Nginx 不应把 <code>127.0.0.1:19090</code> 当成另一个 Go 容器；它们在同一个 Compose 网络时，通常使用服务名和容器端口，例如 <code>http://go-service:19090</code>。浏览器不能直接解析 Compose 的内部服务名。</p>
+<p>宿主机访问容器，要看 ports 发布到哪个宿主端口；容器之间访问，要看内部服务端口。<code>18080:8080</code> 表示宿主 18080 映射到容器 8080，它们并不需要相同。Docker Desktop 容器访问宿主服务时常用 <code>host.docker.internal</code>，但宿主服务监听地址也必须能被该路径访问。示例后端只绑定回环地址，是为了普通本机学习，并未配置容器访问。<a href="https://docs.docker.com/compose/how-tos/networking/">Docker Compose 网络</a></p>
+<h3 id="多个后端服务前面为什么有网关">多个后端服务前面为什么有网关</h3>
+<p>浏览器通常不需要知道 device-service、mission-service、bot-service 各自的消息总线主题和数据库位置。网关统一提供 HTTP 入口、身份与协议转换，再把请求交给业务服务。</p>
+<p>你熟悉的 Java 微服务项目也会有类似 BFF 或 API Gateway。Go 的服务入口虽然没有 Spring 注解，外部联调仍从网关的 HTTP 契约开始。仅当网关到业务服务的通信失败时，才继续深入总线、消费者和存储层。</p>
+<h2 id="系统排错表与故障演练">系统排错表与故障演练</h2>
+<h3 id="从最靠近现象的一层逐步缩小">从最靠近现象的一层逐步缩小</h3>
+<p>先观察，不要一次改五处配置：</p>
+<ol>
+<li>页面操作是否触发了函数。没有请求时看按钮事件、表单校验和 Console。</li>
+<li>Network 是否真的发出了预期请求。检查完整 URL、Method、Payload。</li>
+<li>请求是否到达代理。查看 Vite 终端或反向代理日志。</li>
+<li>请求是否到达 Go。查看后端访问日志。</li>
+<li>HTTP 响应是否符合契约。检查状态、Content-Type、正文。</li>
+<li>组件是否把正确响应写入正确状态。检查字段读取、请求时序和渲染条件。</li>
+</ol>
+<p>“请求没有到 Go”和“Go 返回成功但页面没更新”是两个不同的问题。前者继续检查地址与代理，后者优先检查前端解析和状态，减少无效地重启后端。</p>
+<h3 id="常见现象与下一步">常见现象与下一步</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>常见原因</th>
+<th>下一步</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ERR_CONNECTION_REFUSED</code></td>
+<td>目标端口没监听或地址不对</td>
+<td>curl health，lsof 检查监听</td>
+</tr>
+<tr>
+<td>Vite 报代理 <code>ECONNREFUSED</code></td>
+<td>Go 没运行、端口改了</td>
+<td>对照 proxy.target 与后端日志</td>
+</tr>
+<tr>
+<td>404 但后端健康正常</td>
+<td>路径、前缀、编号或方法错误</td>
+<td>并排比较原路径、rewrite、路由</td>
+</tr>
+<tr>
+<td><code>Unexpected token '&lt;'</code></td>
+<td>把 HTML 当成 JSON</td>
+<td>Network 看正文，检查 fallback 与代理</td>
+</tr>
+<tr>
+<td>删除后提示 JSON 解析失败</td>
+<td>对 204 调用了 json</td>
+<td>在请求封装处理无正文</td>
+</tr>
+<tr>
+<td>点击没请求</td>
+<td>事件未绑定、表单校验拦截、JS异常</td>
+<td>Console 与事件入口断点</td>
+</tr>
+<tr>
+<td>200 但列表空白</td>
+<td>读取外壳错了、渲染条件错了</td>
+<td>比较 data 与实际响应结构</td>
+</tr>
+<tr>
+<td>curl 成功浏览器失败</td>
+<td>CORS、Cookie、HTTPS限制等</td>
+<td>Console 详细错误和请求头</td>
+</tr>
+<tr>
+<td>已登录仍 401</td>
+<td>Cookie没发、主机混用、会话失效</td>
+<td>看Application Cookie及Request Headers</td>
+</tr>
+<tr>
+<td>修改成功刷新又变回去</td>
+<td>只改前端、请求失败被吞、读到旧数据</td>
+<td>核对写请求与后续读响应</td>
+</tr>
+<tr>
+<td>切筛选后出现旧结果</td>
+<td>请求竞态或缓存键缺条件</td>
+<td>取消旧请求并核对请求序号</td>
+</tr>
+<tr>
+<td>只在开发首次多请求</td>
+<td>React开发检查或组件重复挂载</td>
+<td>看Initiator，核对Effect清理与触发源</td>
+</tr>
+<tr>
+<td>手机打开电脑地址失败</td>
+<td>服务只绑回环、网络不可达</td>
+<td>本机示例保持回环；跨机另行配置地址与访问范围</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="故障演练一-停掉后端">故障演练一 停掉后端</h3>
+<p>在 Go 终端按 <code>Ctrl+C</code>，前端页面保持打开，重新加载列表。你应看到错误状态，Vite 终端可能记录无法连接目标。再用 curl 访问 19090 的 health，确认连接失败。</p>
+<p>重新运行 Go，再在页面重试。预期重新读到空列表，因为内存数据随进程结束已经清空。这个演练验证了你能区分“服务不可用”“空列表”和“数据被重启清空”。</p>
+<h3 id="故障演练二-用错请求方法">故障演练二 用错请求方法</h3>
+<pre><code class="language-bash">curl -i -X PUT http://127.0.0.1:19090/api/tasks/1 \
+  -H 'Content-Type: application/json' \
+  --data '{&quot;done&quot;:true}'
+</code></pre>
+<p>示例只支持 PATCH 修改，预期返回 405 及 Allow。浏览器界面上的“保存”是交互语义，HTTP 方法仍由接口约定，不能看到保存就一律用 PUT。</p>
+<h3 id="故障演练三-把字段拼错">故障演练三 把字段拼错</h3>
+<pre><code class="language-bash">curl -i -X POST http://127.0.0.1:19090/api/tasks \
+  -H 'Content-Type: application/json' \
+  --data '{&quot;titel&quot;:&quot;拼错的字段&quot;}'
+</code></pre>
+<p>预期 400、<code>invalid_json</code>。服务端拒绝了未知字段，不会按你的主观意图把 titel 猜成 title。联调时 Network Payload 比“我源码看起来写对了”更接近真实发送内容。</p>
+<h3 id="故障演练四-直接跨域但没有许可">故障演练四 直接跨域但没有许可</h3>
+<p>后端不设置 <code>CORS_ORIGIN</code> 启动，在 15173 页面 Console 直接访问 19090。观察浏览器的 CORS 错误；再执行相同 URL 的 curl，看到服务器仍能返回 JSON。这样可以亲手理解“接口可达”和“网页被允许读取”分别在验证什么。</p>
+<h3 id="故障演练五-创建后刷新">故障演练五 创建后刷新</h3>
+<p>先用页面创建任务，刷新浏览器，确认记录仍在；再重启 Go，刷新页面，确认记录消失。如果你的预期不同，回头检查到底把数据保存在哪个进程或存储。真实项目要长期保留记录时，应使用其既有持久化存储，不能靠页面 localStorage 假装后端已保存。</p>
+<h2 id="回到当前项目联调">回到当前项目联调</h2>
+<p>本节依据本机当前源码作阅读指引，路径对应 <code>/path/to/dushu2.0</code>。这些是学习对照，未修改项目业务、运行配置或正式文档。实际运行端口以你正在使用的部署为准。</p>
+<h3 id="当前前端已经有统一请求层">当前前端已经有统一请求层</h3>
+<p>从下面两个文件开始：</p>
+<ul>
+<li>http.ts（<code>dushu2.0/web/src/shared/api/http.ts</code>）：封装 Fetch、JSON、ApiError、会话失效通知和 AbortSignal。</li>
+<li>endpoints.ts（<code>dushu2.0/web/src/shared/api/endpoints.ts</code>）：集中定义业务接口，组件调用这里的函数。</li>
+</ul>
+<p>例如当前设备查询的思路是 <code>api.devices()</code> 调用 <code>GET /api/devices</code>，单设备查询则把设备编号经过 <code>encodeURIComponent</code> 放进路径。你不需要先读完这个很大的文件；搜索一个你正在查看的只读功能，再追踪这一个函数。</p>
+<p>当前仓库的设备列表类型是 <code>Device[] | null</code>，并不是待办示例的 <code>{data:Task[],meta}</code>。当前请求层也按仓库自己的错误形状读取顶层 <code>error</code> 和 <code>code</code>。这是前面强调“真实契约优先”的直接例子：学习示例有助于理解方法，但不能覆盖已有系统的接口约定。</p>
+<h3 id="开发环境与-compose-环境有两个入口">开发环境与 Compose 环境有两个入口</h3>
+<p>当前 vite.config.ts（<code>dushu2.0/web/vite.config.ts</code>） 中，前端开发端口是 5173；<code>GATEWAY_URL</code> 默认 <code>http://127.0.0.1:8080</code>，<code>/api</code> 被代理到网关，<code>/ws</code> 配置了 WebSocket 转发。此外还有语音、媒体、录像、对象和仿真等专用代理，不要把它们当作所有请求都相同的一个普通 JSON 路由。</p>
+<p>当前 docker-compose.yml（<code>dushu2.0/deploy/docker-compose.yml</code>） 的默认声明中，gateway 发布 <code>8080:8080</code>，web 发布 <code>8000:80</code>；部署覆盖文件或隔离栈可以使用其他端口。某个验收脚本里的 18080 可能属于它的隔离环境，不能据此改掉普通开发代理。</p>
+<p>最直接的只读核对方式：</p>
+<pre><code class="language-bash">cd '/path/to/dushu2.0/deploy'
+docker compose ps
+docker compose port gateway 8080
+docker compose port web 80
+</code></pre>
+<p>这些命令用于查看当前运行状态和端口，不会重建服务。如果你用的是其他 Compose 项目或覆盖文件，需要使用启动时相同的项目参数来查询。</p>
+<h3 id="本地前端对接已运行网关">本地前端对接已运行网关</h3>
+<p>如果你要在宿主机改前端，同时复用已运行的网关，可以在 <code>web</code> 目录启动开发服务器，显式指向确认过的网关地址：</p>
+<pre><code class="language-bash">cd '/path/to/dushu2.0/web'
+GATEWAY_URL=http://127.0.0.1:8080 npm run dev
+</code></pre>
+<p>这条命令是操作方法说明，本文没有替你启动当前项目服务。先核对正在运行的前端，避免多个开发进程或端口冲突。项目已有锁文件和 SDK 约束时，按项目约定恢复依赖和使用工具链。</p>
+<p>浏览器打开 Vite 实际打印的地址，在该入口完成登录。学习时固定使用同一种主机写法。若你在 <code>localhost</code> 登录，却切到 <code>127.0.0.1</code> 访问，要重新检查 Cookie 是否属于当前主机；端口不同本身不隔离 Cookie，但 origin 和 Fetch 的凭据规则仍然影响请求。</p>
+<h3 id="当前项目使用浏览器-cookie-会话">当前项目使用浏览器 Cookie 会话</h3>
+<p>网关认证代码（<code>dushu2.0/platform/internal/gateway/httpapi/auth.go</code>） 当前接受 Authorization Bearer 或名为 <code>dushu_session</code> 的会话 Cookie。浏览器登录由 Cookie 保存会话，设置 HttpOnly、SameSite=Strict，并按请求是否为 HTTPS 决定 Secure 属性。</p>
+<p>这解释了为什么当前前端 <code>request</code> 没有从 localStorage 手动拼接 Token，正常同源请求仍然可以认证。你在页面脚本读不到 HttpOnly Cookie，也不需要因此添加一份明文 Token 存储。</p>
+<p>登录涉及验证码、账号信息以及可能的首次改密。沿用已有登录页面完成即可。自动化验收凭据属于脚本用途，不能为了让浏览器通过认证就把它放进前端源码。也不要为了联调临时关闭现有网关认证。</p>
+<h3 id="生产式静态入口走-nginx">生产式静态入口走 Nginx</h3>
+<p>web/nginx.conf（<code>dushu2.0/web/nginx.conf</code>） 当前负责静态页面和反向代理。它通过 Compose 内部地址 <code>gateway:8080</code> 转发 <code>/api/</code>，并有 <code>/ws</code> Upgrade、语音与长响应的专用配置。开发用 Vite、容器静态入口用 Nginx，目标都是让浏览器从统一入口访问业务。</p>
+<p>如果 5173 开发入口正常、8000 静态入口异常，应比较 Vite 和 Nginx 的具体路由、实际前端构建版本与代理日志。反过来，如果 8000 正常、5173 异常，先检查 Vite 代理目标和该入口的登录会话。不要直接重建所有后端服务来碰运气。</p>
+<h3 id="跟踪一条只读设备查询">跟踪一条只读设备查询</h3>
+<pre><code class="language-text">React 组件
+    ↓
+shared/api/endpoints.ts 中的 api.devices 或 api.device
+    ↓
+shared/api/http.ts 中的 request
+    ↓
+Vite 或 Nginx 的 /api 代理
+    ↓
+gateway 的 /api/devices 路由
+    ↓
+NATS 请求与设备服务
+    ↓
+JSON 返回组件
+</code></pre>
+<p>网关路由可以从 api.go（<code>dushu2.0/platform/internal/gateway/httpapi/api.go:148</code>） 查看。单设备查询使用 <code>device.get</code> 对应的发布契约交给业务服务；设备列表还有可见性等网关处理，不要假定所有路由都是完全相同的一行转发。</p>
+<p>这一条足够帮助你建立当前项目的阅读路径。学习联调优先使用现有只读接口；设备服务调用、任务创建或 Bot 对话可能触发真实业务动作，不把它们当作“随便点点看”的网络练习。本文的增删改只作用于桌面独立待办示例。</p>
+<h3 id="修改源码后怎样判断实际生效">修改源码后怎样判断实际生效</h3>
+<p>在宿主 Vite 开发方式下，组件改动通常会触发热更新；Vite 配置或环境变量变化可能需要重启开发服务器。容器中提供静态资源时，修改宿主源码不代表镜像已经更新，需要按项目现有构建和同步规范重新构建相应服务。</p>
+<p>同样，Go 源码改了、<code>go test</code> 通过，不代表正在运行的容器用了新二进制。当前项目要求核验实际镜像和运行服务，学习时先把“源文件”“构建产物”“运行进程”“浏览器缓存”四层分清楚，就不容易对着旧版本反复排错。</p>
+<h2 id="从-mock-到真实接口">从 Mock 到真实接口</h2>
+<h3 id="mock-解决什么问题">Mock 解决什么问题</h3>
+<p>后端尚未就绪时，前端可以用固定数据或请求 Mock 先完成列表、表单和异常界面。Mock 应遵守预期契约，尤其是空列表、错误、延迟、204 等边界。只返回永远成功的几条漂亮数据，很难帮助你提前发现联调问题。</p>
+<p>配套示例使用真实 Go 进程，因此你可以直接观察后端日志和数据变化。它不是把 Fetch 劫持后返回静态数组的页面。</p>
+<h3 id="切到真实接口时看什么">切到真实接口时看什么</h3>
+<p>先核对 URL 与代理，再核对字段、状态和认证。临时 Mock 逻辑应该有明确开关或移除方式，避免生产页面仍被拦截。Network 看似返回 200，也可能是 Mock 或 Service Worker 接管，要结合 Initiator、响应内容和服务器日志确认。</p>
+<h3 id="什么测试能支持什么结论">什么测试能支持什么结论</h3>
+<p>前端类型检查能发现编译期类型问题；前端构建能发现部分模块与打包问题；后端接口测试能验证服务端行为；curl 能验证 HTTP 路径；浏览器走完用户操作，才覆盖浏览器安全、代理、解析和页面状态的实际组合。</p>
+<p>学习时不需要一开始建立庞大的自动化平台。为这套练习，完成“创建、刷新、修改、删除、错误提示、后端停机后重试”这一条实际路径，就能获得很直接的证据。真实项目的权限、设备和长期任务边界，则按项目已有验收规范执行。</p>
+<h2 id="练习与验收清单">练习与验收清单</h2>
+<h3 id="第一轮-独立把它跑起来">第一轮 独立把它跑起来</h3>
+<ol>
+<li>从桌面示例目录启动 Go，curl health 得到 200。</li>
+<li>使用 curl 创建并修改一条记录，理解 201、200、204。</li>
+<li>选 React 或 Vue 启动页面，完成增删改查。</li>
+<li>打开 Network，指出实际请求 URL、方法、正文和响应。</li>
+<li>刷新页面核对后端结果，再重启 Go 观察内存清空。</li>
+</ol>
+<h3 id="第二轮-不靠猜测定位故障">第二轮 不靠猜测定位故障</h3>
+<ol>
+<li>停掉 Go，判断问题在上游连接，不把它误判为 CORS。</li>
+<li>发错字段，指出服务端返回的 400 与具体错误码。</li>
+<li>用直接跨域路线复现浏览器拒绝，再用明确来源配置允许。</li>
+<li>解释为什么同一个 URL 用 curl 成功，网页仍可能失败。</li>
+<li>解释为什么 DELETE 成功没有 JSON，以及组件应该怎么处理。</li>
+</ol>
+<h3 id="第三轮-把知识迁回当前项目">第三轮 把知识迁回当前项目</h3>
+<ol>
+<li>找到一个只读 API 的 <code>endpoints.ts</code> 定义和组件调用位置。</li>
+<li>读懂 <code>http.ts</code> 如何把非成功响应转成 ApiError。</li>
+<li>确认自己正在访问 Vite 入口还是容器静态入口。</li>
+<li>用当前登录页面建立会话，观察同源请求自动带 Cookie。</li>
+<li>能画出组件、请求封装、代理、网关与业务服务的路径。</li>
+</ol>
+<p>如果这些都能做到，你已经掌握了大多数普通管理页面联调所需的基本方法。后面学习 Go 并发、Vue 状态管理或 React 查询库时，都能把新工具放回这条已经理解的请求链路，而不必把每一层重新记成独立知识点。</p>
+<h2 id="官方参考资料">官方参考资料</h2>
+<p>以下链接用于按问题继续查阅；配套示例的接口行为以示例源码和本篇契约为准。</p>
+<ul>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch">MDN Fetch API 使用</a>：请求、响应与凭据。</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">MDN CORS</a>：跨来源响应与预检。</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy">MDN 同源策略</a>：来源的判断。</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie">MDN Set Cookie</a>：Cookie 属性。</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController">MDN AbortController</a>：取消浏览器异步请求。</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER">MDN Number MAX SAFE INTEGER</a>：整数精度边界。</li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_FormData_Objects">MDN FormData</a>：文件与表单正文。</li>
+<li><a href="https://vite.dev/config/server-options">Vite Server Options</a>：开发端口与代理。</li>
+<li><a href="https://vite.dev/guide/env-and-mode">Vite 环境变量</a>：构建期公开配置。</li>
+<li><a href="https://vite.dev/guide/build">Vite 构建</a>：静态构建行为。</li>
+<li><a href="https://nginx.org/en/docs/http/ngx_http_proxy_module.html">Nginx 代理模块</a>：生产入口转发。</li>
+<li><a href="https://docs.docker.com/compose/how-tos/networking/">Docker Compose 网络</a>：容器服务名和端口。</li>
+<li><a href="https://pkg.go.dev/net/http">Go net http</a>：Go HTTP 服务端与客户端接口。</li>
+</ul><div class="bottom">离线阅读副本。正文修改以同目录 Markdown 原稿为准。<a href="开始阅读.html">回到学习导航</a></div></article></main></body></html>

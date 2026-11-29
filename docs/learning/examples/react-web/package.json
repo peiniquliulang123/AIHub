@@ -1,0 +1,27 @@
+{
+  "name": "learning-react-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 15174 --strictPort"
+  },
+  "dependencies": {
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.1.7",
+    "@types/node": "24.7.2",
+    "@vitejs/plugin-react": "5.0.4",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2"
+  }
+}
