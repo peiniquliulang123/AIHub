@@ -1,4 +1,24 @@
 services:
+  mysql:
+    image: mysql:8.4
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_as_cs"]
+    environment:
+      MYSQL_DATABASE: ${AIHUB_MYSQL_DATABASE:-aihub}
+      MYSQL_USER: ${AIHUB_MYSQL_USER:-aihub}
+      MYSQL_PASSWORD: ${AIHUB_MYSQL_PASSWORD:-aihub-local-dev}
+      MYSQL_ROOT_PASSWORD: ${AIHUB_MYSQL_ROOT_PASSWORD:-aihub-root-local-dev}
+    ports:
+      - "127.0.0.1:${AIHUB_MYSQL_PORT:-13306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 3s
+      start_period: 40s
+      retries: 20
+    restart: unless-stopped
+
   gateway:
     build:
       context: .
@@ -28,6 +48,8 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+      mysql:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${AIHUB_RAG_PORT:-18081}:8081"
     environment:
@@ -38,8 +60,15 @@ services:
       AIHUB_MCP_SERVER_URL: http://localhost:8081/mcp
       AIHUB_MCP_API_KEY: ${AIHUB_API_KEY:-sk-aihub-local-dev}
       AIHUB_CACHE_ENABLED: ${AIHUB_CACHE_ENABLED:-true}
+      AIHUB_MYSQL_URL: jdbc:mysql://mysql:3306/${AIHUB_MYSQL_DATABASE:-aihub}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC
+      AIHUB_MYSQL_USER: ${AIHUB_MYSQL_USER:-aihub}
+      AIHUB_MYSQL_PASSWORD: ${AIHUB_MYSQL_PASSWORD:-aihub-local-dev}
+      AIHUB_INDEX_DIR: /app/data/lucene
+      AIHUB_RUNTIME_STORE_DIR: /app/data/runtime
       DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com}
       DASHSCOPE_RERANK_URL: ${DASHSCOPE_RERANK_URL:-https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank}
+    volumes:
+      - rag-data:/app/data
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8081/actuator/health"]
       interval: 10s
@@ -50,3 +79,5 @@ services:
 
 volumes:
   usage-logs:
+  mysql-data:
+  rag-data:

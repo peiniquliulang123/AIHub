@@ -1,5 +1,7 @@
 package com.aihub.rag.runtime;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -45,7 +47,7 @@ class AgentRuntimeTest {
 
     @BeforeEach
     void setUp() {
-        tickets = new TicketStore();
+        tickets = new TicketStore(TestDatabase.jdbc());
         settings = RuntimeSettings.of(8, 8, 100_000, 60_000, true, "create_ticket");
         registry = new ToolRegistry(
                 List.<RuntimeTool>of(new CalculatorTool(), new CreateTicketTool(tickets),

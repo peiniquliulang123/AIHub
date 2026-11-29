@@ -29,7 +29,7 @@ public class AgentRun {
     public String question;
     public String conversationId;
 
-    /** {@link RunState} 名称；用字符串存储，便于持久化与向后兼容。volatile 供查询线程观察终态。 */
+    /** {@link RunState} 名称；查询通过 stateEnum / RunView 在检查点提交边界后观察终态。 */
     public volatile String state = RunState.QUEUED.name();
 
     /** 发给模型的完整消息轨迹（含 system / user / assistant(tool_calls) / tool）。 */
@@ -73,7 +73,7 @@ public class AgentRun {
     public AgentRun() {
     }
 
-    public RunState stateEnum() {
+    public synchronized RunState stateEnum() {
         return RunState.parse(state);
     }
 

@@ -11,13 +11,12 @@ import com.aihub.rag.config.RagProperties;
 import com.aihub.rag.embed.EmbeddingClient;
 import com.aihub.rag.kb.Chunk;
 import com.aihub.rag.kb.Document;
-import com.aihub.rag.search.InMemoryVectorStore;
 import com.aihub.rag.search.KeywordSearcher;
 import com.aihub.rag.search.RrfMerger;
 import com.aihub.rag.search.ScoredId;
 import com.aihub.rag.search.VectorStore;
 import com.aihub.rag.rerank.RerankClient;
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,7 +39,7 @@ public class RagChatService {
     private static final int SNIPPET_CHARS = 200;
 
     private final RagProperties properties;
-    private final InMemoryRagStore store;
+    private final RagStore store;
     private final EmbeddingClient embeddingClient;
     private final VectorStore vectorStore;
     private final KeywordSearcher keywordSearcher;
@@ -49,7 +48,7 @@ public class RagChatService {
     private final ObjectMapper objectMapper;
     private final SemanticCache cache;
 
-    public RagChatService(RagProperties properties, InMemoryRagStore store,
+    public RagChatService(RagProperties properties, RagStore store,
                           EmbeddingClient embeddingClient, VectorStore vectorStore,
                           KeywordSearcher keywordSearcher, RerankClient rerankClient,
                           GatewayChatClient gatewayChatClient, ObjectMapper objectMapper, SemanticCache cache) {

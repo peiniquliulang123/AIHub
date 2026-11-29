@@ -20,9 +20,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 /**
  * 文件快照式运行存储：一个 run 一个 JSON 文件。
  *
@@ -32,7 +29,6 @@ import org.springframework.stereotype.Component;
  * <p><b>这是快照，不是 WAL</b>：没有逐事件 fsync，也没有多实例租约。
  * 它提供的保证是「进程重启后能读到最后一个已提交检查点」，不是「任何崩溃点都不丢事件」。
  */
-@Component
 public class FileRunStore implements RunStore {
 
     private static final Logger log = LoggerFactory.getLogger(FileRunStore.class);
@@ -41,8 +37,7 @@ public class FileRunStore implements RunStore {
     private final Path dir;
     private final Map<String, AgentRun> runs = new ConcurrentHashMap<>();
 
-    public FileRunStore(ObjectMapper mapper,
-                        @Value("${aihub.runtime.store-dir:./data/runtime}") String storeDir) {
+    public FileRunStore(ObjectMapper mapper, String storeDir) {
         this.mapper = mapper;
         this.dir = Paths.get(storeDir);
         try {

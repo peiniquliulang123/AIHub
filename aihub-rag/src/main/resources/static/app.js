@@ -5,8 +5,8 @@ const $ = id => document.getElementById(id);
 const state = { key: '', kbId: '', kbs: [], conversationId: '', dataset: null, report: null, reportDataset: null, busy: 0 };
 const MODES = ['FULL', 'NO_RERANK', 'VECTOR_ONLY', 'BM25_ONLY'];
 const VIEW_NAMES = { knowledge: '知识库', chat: '知识问答', agent: 'Agent 助手', workflow: '工作流', eval: '效果评测', cache: '语义缓存' };
-const STATUS_NAMES = { READY: '已就绪', FAILED: '失败', UPLOADED: '已上传', PARSING: '解析中', CHUNKING: '切片中', EMBEDDING: '向量化中', INDEXING: '索引中', GENERATING: '生成中', RUNNING: '运行中', FINISHED: '已完成', SUCCEEDED: '成功', SKIPPED: '已跳过', PENDING: '等待执行' };
-const STATUS_CLASS = { READY: 'ready', SUCCEEDED: 'ready', FINISHED: 'ready', FAILED: 'failed', RUNNING: 'running', GENERATING: 'running', SKIPPED: 'skipped' };
+const STATUS_NAMES = { READY: '已就绪', FAILED: '失败', INTERRUPTED: '已中断，可恢复', UPLOADED: '已上传', PARSING: '解析中', CHUNKING: '切片中', EMBEDDING: '向量化中', INDEXING: '索引中', GENERATING: '生成中', RUNNING: '运行中', FINISHED: '已完成', SUCCEEDED: '成功', SKIPPED: '已跳过', PENDING: '等待执行' };
+const STATUS_CLASS = { READY: 'ready', SUCCEEDED: 'ready', FINISHED: 'ready', FAILED: 'failed', INTERRUPTED: 'failed', RUNNING: 'running', GENERATING: 'running', SKIPPED: 'skipped' };
 
 function node(tag, className, value) {
   const element = document.createElement(tag);
@@ -247,6 +247,19 @@ function renderDocs(documents) {
     info.append(node('strong', '', doc.name), node('small', '', `${doc.chunkCount || 0} 个切片`));
     if (doc.error) info.append(node('p', 'document-error', doc.error));
     row.append(node('span', 'document-icon', '≡'), info, badge(doc.status));
+    if (doc.status === 'FAILED') {
+      const retry = node('button', 'button secondary', '重试入库');
+      retry.type = 'button';
+      const kbId = state.kbId;
+      retry.addEventListener('click', () => busy(retry, async () => {
+        const path = `/v1/kb/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(doc.id)}/retry`;
+        const retried = await api(path, { method: 'POST', body: {} });
+        await waitDocument(`/v1/kb/${encodeURIComponent(kbId)}`, retried);
+        await refreshDocs();
+        notice('文档已重新入库。');
+      }));
+      row.append(retry);
+    }
     list.append(row);
   }
 }
@@ -399,7 +412,7 @@ function renderWorkflow(run) {
     if (item.error) card.append(node('p', 'document-error', item.error));
     container.append(card);
   }
-  locked($('resume-workflow'), run.status !== 'FAILED');
+  locked($('resume-workflow'), !['FAILED', 'INTERRUPTED'].includes(run.status));
 }
 
 async function followWorkflow(id) {
@@ -410,7 +423,9 @@ async function followWorkflow(id) {
     const run = await api(path, { timeout: 30000 });
     renderWorkflow(run);
     if (run.status !== 'RUNNING') {
-      notice(run.status === 'SUCCEEDED' ? '工作流执行成功。' : `工作流执行失败：${run.error || '请查看节点明细'}`, run.status === 'FAILED');
+      notice(run.status === 'SUCCEEDED' ? '工作流执行成功。'
+        : run.status === 'INTERRUPTED' ? '工作流因服务重启而中断，可点击恢复继续执行。'
+        : `工作流执行失败：${run.error || '请查看节点明细'}`, run.status === 'FAILED');
       return;
     }
     await sleep(1000);

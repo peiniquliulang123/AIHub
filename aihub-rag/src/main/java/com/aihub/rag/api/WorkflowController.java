@@ -97,7 +97,7 @@ public class WorkflowController {
         return engine.resume(runId).snapshot();
     }
 
-    /** 从进程内事件记录重放，允许流程完成后订阅；Last-Event-ID 支持断线续读。 */
+    /** 从持久化运行事件重放，允许重启或流程完成后订阅；Last-Event-ID 支持断线续读。 */
     @GetMapping(value = "/runs/{runId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@PathVariable String runId,
                              @RequestParam(defaultValue = "0") long after,

@@ -1,5 +1,7 @@
 package com.aihub.rag.runtime;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Path;
@@ -35,7 +37,7 @@ class RuntimeIdempotencyTest {
     @Test
     @DisplayName("写成功但结果未落盘时，重启只读核实原工单，重复恢复不重复写入")
     void repeatedResumeDoesNotDuplicateWrite() {
-        TicketStore tickets = new TicketStore();
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc());
         FailingStore before = new FailingStore(disk());
         AgentRuntime runtime = runtime(before, awaitingWrite(), new CreateTicketTool(tickets));
         AgentRun run = runtime.submit("kb", "创建一条记录", null);
@@ -86,7 +88,7 @@ class RuntimeIdempotencyTest {
     @Test
     @DisplayName("意图落盘失败时工具绝不执行，磁盘保留原来的待审批记录")
     void intentSaveFailureNeverExecutesTool() {
-        TicketStore tickets = new TicketStore();
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc());
         FailingStore store = new FailingStore(disk());
         AgentRuntime runtime = runtime(store, awaitingWrite(), new CreateTicketTool(tickets));
         AgentRun run = runtime.submit("kb", "创建记录", null);
@@ -104,7 +106,7 @@ class RuntimeIdempotencyTest {
     @Test
     @DisplayName("原子替换已经成功再报错时，不用FAILED覆盖磁盘确认结果")
     void committedResultSurvivesSaveException() {
-        TicketStore tickets = new TicketStore();
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc());
         FailingStore store = new FailingStore(disk());
         AgentRuntime runtime = runtime(store, awaitingWrite(), new CreateTicketTool(tickets));
         AgentRun run = runtime.submit("kb", "创建记录", null);
@@ -182,7 +184,7 @@ class RuntimeIdempotencyTest {
     @Test
     @DisplayName("部分审批重启后保留未授权调用，已确认调用不重做且按原序回填")
     void partialApprovalSurvivesRestartWithoutReexecutingCompletedCall() {
-        TicketStore tickets = new TicketStore();
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc());
         FileRunStore store = disk();
         AgentRuntime runtime = runtime(store, twoWrites(), new CreateTicketTool(tickets));
         AgentRun run = runtime.submit("kb", "创建两条记录", null);
@@ -206,7 +208,7 @@ class RuntimeIdempotencyTest {
     @Test
     @DisplayName("部分审批中的未知写入也会被启动扫描发现，核实后仍保留其他待审批调用")
     void partialApprovalUnknownIsNotMissedByRecovery() {
-        TicketStore tickets = new TicketStore();
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc());
         FailingStore store = new FailingStore(disk());
         AgentRuntime runtime = runtime(store, twoWrites(), new CreateTicketTool(tickets));
         AgentRun run = runtime.submit("kb", "创建两条记录", null);
@@ -250,7 +252,7 @@ class RuntimeIdempotencyTest {
     @Test
     @DisplayName("批内重复调用ID在工具执行前拒绝，防止幂等键碰撞和协议错配")
     void duplicateCallIdsAreRejectedBeforeExecution() {
-        TicketStore tickets = new TicketStore();
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc());
         AgentRuntime runtime = runtime(disk(), new TestModels.Scripted(
                 TestModels.plan("创建", "create_ticket"),
                 TestModels.toolCalls("c1", "create_ticket", "{\"title\":\"a\"}",
@@ -265,7 +267,7 @@ class RuntimeIdempotencyTest {
     @Test
     @DisplayName("已拒绝调用的ID也不能在下一轮复用为另一项操作")
     void rejectedCallIdCannotBeReusedInLaterRound() {
-        TicketStore tickets = new TicketStore();
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc());
         AgentRuntime runtime = runtime(disk(), new TestModels.Scripted(
                 TestModels.plan("创建", "create_ticket"),
                 TestModels.toolCalls("c1", "create_ticket", "{\"title\":\"第一次\"}"),

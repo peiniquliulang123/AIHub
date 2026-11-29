@@ -1,6 +1,8 @@
 package com.aihub.rag.search;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -25,17 +27,24 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.search.SearcherManager;
 import org.apache.lucene.store.ByteBuffersDirectory;
+import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FSDirectory;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 
 import com.aihub.rag.kb.Chunk;
+import com.aihub.rag.kb.DocumentStatus;
+import com.aihub.rag.store.RagStore;
+import jakarta.annotation.PreDestroy;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 
 /**
- * 关键词检索（BM25）：内嵌 Lucene + SmartCN 中文分词，按知识库维护独立索引。
+ * 关键词检索（BM25）：磁盘 Lucene + SmartCN，按知识库维护独立索引，启动从 SQL 切片重建。
  *
  * <p>BM25 强项是精确词匹配（设备型号、告警代码等专有名词），与向量语义召回互补。
  * 部署阶段如需分布式/共享索引，切换 Elasticsearch 实现（同为 Lucene BM25 语义），
@@ -48,13 +57,36 @@ public class KeywordSearcher {
 
     private final SmartChineseAnalyzer analyzer = new SmartChineseAnalyzer();
     private final Map<String, Kernel> kernels = new ConcurrentHashMap<>();
+    private final Path indexRoot;
+
+    /** Existing mechanism tests can create an isolated, transient Lucene instance. */
+    public KeywordSearcher() { indexRoot = null; }
+
+    @Autowired
+    public KeywordSearcher(@Value("${aihub.storage.index-dir:./data/lucene}") String indexDir, RagStore store) {
+        indexRoot = Path.of(indexDir).toAbsolutePath().normalize();
+        // SQL is authoritative: rebuilding also removes fragments of interrupted index writes.
+        for (var kb : store.knowledgeBases()) {
+            Kernel kernel = kernel(kb.id());
+            try {
+                kernel.writer().deleteAll();
+                kernel.writer().commit();
+                kernel.searcherManager().maybeRefreshBlocking();
+            } catch (IOException e) { throw new IllegalStateException("关键词索引重建失败", e); }
+            for (var doc : store.docsOfKb(kb.id())) {
+                if (doc.status() == DocumentStatus.READY) {
+                    replaceDoc(kb.id(), doc.id(), store.chunksOfDoc(doc.id()), doc.name());
+                }
+            }
+        }
+    }
 
     /** 按文档原子替换索引（重入库幂等） */
     public void replaceDoc(String kbId, String docId, List<Chunk> chunks, String docName) {
         try {
             Kernel kernel = kernel(kbId);
             synchronized (kernel) {
-                kernel.writer().deleteDocuments(new Term("docId", docId));
+                List<Document> documents = new ArrayList<>();
                 for (Chunk chunk : chunks) {
                     Document doc = new Document();
                     doc.add(new StringField("chunkId", chunk.id(), Field.Store.YES));
@@ -62,8 +94,9 @@ public class KeywordSearcher {
                     doc.add(new TextField("text", chunk.text(), Field.Store.YES));
                     doc.add(new StoredField("titlePath", chunk.titlePath()));
                     doc.add(new StoredField("docName", docName == null ? "" : docName));
-                    kernel.writer().addDocument(doc);
+                    documents.add(doc);
                 }
+                kernel.writer().updateDocuments(new Term("docId", docId), documents);
                 kernel.writer().commit();
                 kernel.searcherManager().maybeRefreshBlocking();
             }
@@ -155,7 +188,17 @@ public class KeywordSearcher {
     private synchronized Kernel kernel(String kbId) {
         return kernels.computeIfAbsent(kbId, k -> {
             try {
-                ByteBuffersDirectory dir = new ByteBuffersDirectory();
+                Directory dir;
+                if (indexRoot == null) {
+                    dir = new ByteBuffersDirectory();
+                } else {
+                    Path kbDir = indexRoot.resolve(kbId).normalize();
+                    if (!kbDir.startsWith(indexRoot) || kbDir.equals(indexRoot)) {
+                        throw new IllegalArgumentException("非法知识库索引路径");
+                    }
+                    Files.createDirectories(kbDir);
+                    dir = FSDirectory.open(kbDir);
+                }
                 IndexWriter writer = new IndexWriter(dir, new IndexWriterConfig(analyzer));
                 SearcherManager manager = new SearcherManager(writer, null);
                 return new Kernel(dir, writer, manager);
@@ -165,7 +208,20 @@ public class KeywordSearcher {
         });
     }
 
-    /** 每个知识库一套内核：内存目录 + 写入器 + 查询管理器 */
-    private record Kernel(ByteBuffersDirectory directory, IndexWriter writer, SearcherManager searcherManager) {
+    @PreDestroy
+    public void close() {
+        for (Kernel kernel : kernels.values()) {
+            try {
+                kernel.searcherManager().close();
+                kernel.writer().close();
+                kernel.directory().close();
+            } catch (IOException e) { log.warn("关键词索引关闭失败", e); }
+        }
+        kernels.clear();
+        analyzer.close();
+    }
+
+    /** Each KB owns its directory, writer and searcher lifecycle. */
+    private record Kernel(Directory directory, IndexWriter writer, SearcherManager searcherManager) {
     }
 }

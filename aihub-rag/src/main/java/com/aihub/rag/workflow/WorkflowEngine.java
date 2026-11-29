@@ -15,6 +15,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import com.aihub.rag.store.JdbcRecordStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -24,12 +25,13 @@ import org.springframework.stereotype.Component;
 /**
  * 前沿调度的唯一控制入口：节点工作线程只计算输出，由协调线程提交输出、状态和事件。
  * 协调与执行分池，避免多个 run 同时占满线程后等待同池任务的饥饿死锁。
- * 当前运行记录仅在内存中，恢复只适用于本进程；节点必须只读或业务幂等。
+ * 运行检查点和事件写入 MySQL，重启后显式恢复；节点仍必须只读或业务幂等。
  */
 @Component
 public class WorkflowEngine {
 
     private static final Logger log = LoggerFactory.getLogger(WorkflowEngine.class);
+    private static final String RECORD_TYPE = "workflow_run";
     private final ExecutorService coordinators = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "workflow-coordinator");
         t.setDaemon(true);
@@ -43,10 +45,19 @@ public class WorkflowEngine {
     private final Map<String, NodeExecutor> executorsByType = new ConcurrentHashMap<>();
     private final Map<String, WorkflowRun> runs = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
+    private final JdbcRecordStore records;
 
-    public WorkflowEngine(List<NodeExecutor> executors, ObjectMapper objectMapper) {
+    public WorkflowEngine(List<NodeExecutor> executors, ObjectMapper objectMapper, JdbcRecordStore records) {
         executors.forEach(e -> executorsByType.put(e.type(), e));
         this.objectMapper = objectMapper;
+        this.records = records;
+        for (WorkflowRun.Persisted saved : records.list(RECORD_TYPE, WorkflowRun.Persisted.class)) {
+            WorkflowRun run = WorkflowRun.restore(saved);
+            if (WorkflowRun.RUNNING.equals(run.status())) {
+                publish(run, WorkflowRun.INTERRUPTED, "进程重启：等待显式 resume", null, "run_interrupted");
+            }
+            runs.put(run.id(), run);
+        }
     }
 
     public WorkflowRun start(WorkflowDsl requested, Map<String, Object> inputs) {
@@ -63,8 +74,9 @@ public class WorkflowEngine {
         } catch (Exception e) {
             throw new IllegalArgumentException("inputs 无法编码为 JSON", e);
         }
-        runs.put(run.id(), run);
         run.event("run_started", null, WorkflowRun.RUNNING);
+        checkpoint(run);
+        runs.put(run.id(), run);
         coordinators.submit(() -> execute(run));
         return run;
     }
@@ -76,9 +88,15 @@ public class WorkflowEngine {
             if (WorkflowRun.RUNNING.equals(run.status())) {
                 throw new IllegalStateException("运行仍在进行中");
             }
+            // A failed SQL call may still have committed. Resume from its durable truth,
+            // not from an older in-process view that could overwrite that checkpoint.
+            WorkflowRun.Persisted committed = records.find(RECORD_TYPE, runId, WorkflowRun.Persisted.class)
+                    .orElseThrow(() -> new IllegalStateException("工作流检查点不存在: " + runId));
+            run.restoreCheckpoint(committed);
             if (WorkflowRun.SUCCEEDED.equals(run.status())) {
                 return run;
             }
+            WorkflowRun.Persisted previous = run.persisted();
             run.nodeRuns().values().forEach(nr -> {
                 if (nr.status() != NodeRunStatus.SUCCEEDED) {
                     nr.status(NodeRunStatus.PENDING);
@@ -89,8 +107,14 @@ public class WorkflowEngine {
             });
             run.error(null);
             run.finishedAt(null);
-            run.status(WorkflowRun.RUNNING);
             run.event("run_resumed", null, WorkflowRun.RUNNING);
+            try {
+                checkpoint(run, run.persisted(WorkflowRun.RUNNING, null, null, null));
+            } catch (CheckpointFailure e) {
+                run.restoreCheckpoint(previous);
+                throw e;
+            }
+            run.status(WorkflowRun.RUNNING);
             coordinators.submit(() -> execute(run));
         }
         return run;
@@ -149,9 +173,15 @@ public class WorkflowEngine {
                     n.status() == NodeRunStatus.SUCCEEDED || n.status() == NodeRunStatus.SKIPPED);
             finish(run, allDone ? WorkflowRun.SUCCEEDED : WorkflowRun.FAILED,
                     allDone ? null : "存在无法推进的节点");
+        } catch (CheckpointFailure e) {
+            checkpointFailed(run, e);
         } catch (Exception e) {
             log.error("[workflow] 引擎异常: runId={}", run.id(), e);
-            finish(run, WorkflowRun.FAILED, "引擎异常: " + e.getMessage());
+            try {
+                finish(run, WorkflowRun.FAILED, "引擎异常: " + e.getMessage());
+            } catch (CheckpointFailure saveError) {
+                checkpointFailed(run, saveError);
+            }
         }
     }
 
@@ -166,6 +196,7 @@ public class WorkflowEngine {
         nr.error(null);
         nr.status(NodeRunStatus.RUNNING);
         run.event("node_started", nr, nr.status().name());
+        checkpoint(run);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(node.timeoutMs());
         Future<Computation> future = workers.submit(() -> {
             String output = "condition".equals(node.type()) ? evalCondition(node, run.context())
@@ -190,6 +221,7 @@ public class WorkflowEngine {
                 run.context().put(nr.nodeId(), output);
                 nr.status(NodeRunStatus.SUCCEEDED);
                 run.event("node_finished", nr, nr.status().name());
+                checkpoint(run);
                 return;
             } catch (TimeoutException e) {
                 attempt.future().cancel(true);
@@ -203,6 +235,7 @@ public class WorkflowEngine {
             }
             nr.status(NodeRunStatus.FAILED);
             run.event("node_finished", nr, nr.status().name());
+            checkpoint(run);
             if (current < first.node().maxAttempts()) {
                 attempt = submit(run, first.node());
             }
@@ -234,6 +267,9 @@ public class WorkflowEngine {
                     changed = true;
                 }
             }
+            if (changed) {
+                checkpoint(run);
+            }
         } while (changed);
     }
 
@@ -251,12 +287,41 @@ public class WorkflowEngine {
     }
 
     private void finish(WorkflowRun run, String status, String error) {
-        run.error(error);
-        run.finishedAt(Instant.now());
-        run.event("run_finished", null, status);
-        // status 最后发布，查询者看到终态时输出、错误和终态事件已全部可见。
-        run.status(status);
+        publish(run, status, error, Instant.now(), "run_finished");
         log.info("[workflow] 运行结束: runId={} status={}", run.id(), status);
+    }
+
+    private void publish(WorkflowRun run, String status, String error, Instant finishedAt, String eventType) {
+        synchronized (run) {
+            WorkflowRun.Event event = run.lifecycleEvent(eventType, status, error);
+            checkpoint(run, run.persisted(status, error, finishedAt, event));
+            run.publish(status, error, finishedAt, event);
+        }
+    }
+
+    private void checkpoint(WorkflowRun run) {
+        checkpoint(run, run.persisted());
+    }
+
+    private void checkpoint(WorkflowRun run, WorkflowRun.Persisted saved) {
+        try {
+            records.put(RECORD_TYPE, run.id(), saved);
+        } catch (RuntimeException e) {
+            throw new CheckpointFailure(e);
+        }
+    }
+
+    private void checkpointFailed(WorkflowRun run, CheckpointFailure error) {
+        // Do not overwrite an uncertain commit with a new terminal record.
+        run.error("工作流检查点保存失败，等待恢复: " + error.getCause().getMessage());
+        run.status(WorkflowRun.INTERRUPTED);
+        log.error("[workflow] 检查点失败，停止推进 runId={}", run.id(), error);
+    }
+
+    private static final class CheckpointFailure extends IllegalStateException {
+        CheckpointFailure(Throwable cause) {
+            super("工作流检查点保存失败", cause);
+        }
     }
 
     @PreDestroy

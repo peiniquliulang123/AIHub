@@ -10,6 +10,17 @@ server:
 spring:
   application:
     name: aihub-rag
+  datasource:
+    url: ${AIHUB_MYSQL_URL:jdbc:mysql://localhost:13306/aihub?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC}
+    username: ${AIHUB_MYSQL_USER:aihub}
+    password: ${AIHUB_MYSQL_PASSWORD:aihub-local-dev}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
   servlet:
     multipart:
       max-file-size: 20MB
@@ -22,6 +33,18 @@ management:
         include: health,info
 
 aihub:
+  storage:
+    index-dir: ${AIHUB_INDEX_DIR:./data/lucene}
+  # Runtime checkpoints now live in MySQL; this directory only imports older JSON snapshots.
+  runtime:
+    store-dir: ${AIHUB_RUNTIME_STORE_DIR:./data/runtime}
+    max-model-calls: 8
+    max-tool-calls: 8
+    max-tokens: 16000
+    deadline-ms: 120000
+    parallel-tools: true
+    approval-tools: create_ticket
+    mcp-tools: true
   rag:
     # 入站鉴权白名单：留空 = 开发模式
     api-keys:
@@ -61,18 +84,3 @@ aihub:
       mcp-api-key: ${AIHUB_MCP_API_KEY:}
       mcp-enabled: true
       max-rounds: 5
-    # W9 Agent Runtime：持久化运行、四维预算、写工具审批
-    runtime:
-      # 检查点目录：一次运行一个 JSON 文件，原子替换写入；重启后从这里恢复
-      store-dir: ${AIHUB_RUNTIME_STORE_DIR:./data/runtime}
-      max-model-calls: 8
-      max-tool-calls: 8
-      # token 为粗估（字符数 / 4），只用于预算拦截，不是账单口径
-      max-tokens: 16000
-      deadline-ms: 120000
-      # 一轮里多个工具调用并行执行；结果仍按调用顺序回填
-      parallel-tools: true
-      # 需要人工审批的工具（逗号分隔）；sideEffect=true 的工具自动进入审批
-      approval-tools: create_ticket
-      # 是否把 MCP Server 的工具接进运行时
-      mcp-tools: true

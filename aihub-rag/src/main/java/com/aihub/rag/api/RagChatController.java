@@ -4,7 +4,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.aihub.rag.chat.RagChatService;
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,7 +28,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class RagChatController {
 
     private final RagChatService ragChatService;
-    private final InMemoryRagStore store;
+    private final RagStore store;
 
     /** SSE 泵线程池：检索+生成在后台线程执行，避免占用 Tomcat 工作线程 */
     private final ExecutorService sseExecutor = Executors.newFixedThreadPool(8, r -> {
@@ -37,7 +37,7 @@ public class RagChatController {
         return t;
     });
 
-    public RagChatController(RagChatService ragChatService, InMemoryRagStore store) {
+    public RagChatController(RagChatService ragChatService, RagStore store) {
         this.ragChatService = ragChatService;
         this.store = store;
     }

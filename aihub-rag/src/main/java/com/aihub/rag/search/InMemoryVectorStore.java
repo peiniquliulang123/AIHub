@@ -6,15 +6,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.springframework.stereotype.Component;
 
 /**
- * 内嵌向量检索实现：暴力余弦扫描。
+ * 测试夹具的内存向量实现：暴力余弦扫描。生产装配使用 JdbcVectorStore。
  *
  * <p>千级切片 × 1024 维单次扫描在毫秒级完成，个人/小团队规模够用；
  * 切片到十万级时切换 Milvus（HNSW）实现——接口 {@link VectorStore} 不变。
  */
-@Component
 public class InMemoryVectorStore implements VectorStore {
 
     /** kbId -> docId -> (chunkId -> vector) */

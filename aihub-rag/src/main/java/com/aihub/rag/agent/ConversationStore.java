@@ -4,30 +4,36 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+
+import com.aihub.rag.store.JdbcRecordStore;
 
 import org.springframework.stereotype.Component;
 
 /**
  * 多轮对话记忆：conversationId -> 消息列表（窗口截断）。
  *
- * <p>当前实现：内存 + 按用户轮次截窗，保留 system 首条及最近完整轮次。
+ * <p>消息窗口保存在 SQL 中，按用户轮次截窗，保留 system 首条及最近完整轮次。
  * 超窗摘要压缩（滚动 summary）与长期向量记忆为演进项（见 README 实现状态）。
  */
 @Component
 public class ConversationStore {
 
     private static final int WINDOW = 14; // 除 system 外保留的最近消息数
+    private static final String RECORD_TYPE = "conversation";
 
     private record Conversation(String kbId, List<Map<String, Object>> messages) { }
 
-    private final Map<String, Conversation> conversations = new ConcurrentHashMap<>();
+    private final JdbcRecordStore records;
+
+    public ConversationStore(JdbcRecordStore records) {
+        this.records = records;
+    }
 
     /** 载入会话并追加新用户消息；新会话自动初始化 system 提示词 */
     public List<Map<String, Object>> load(String conversationId, String kbId, String userMessage) {
         List<Map<String, Object>> messages = new ArrayList<>();
         if (conversationId != null) {
-            Conversation existing = conversations.get(conversationId);
+            Conversation existing = records.find(RECORD_TYPE, conversationId, Conversation.class).orElse(null);
             if (existing != null) {
                 if (!existing.kbId().equals(kbId)) {
                     throw new IllegalArgumentException("conversationId 属于其他知识库，请创建新会话");
@@ -44,7 +50,15 @@ public class ConversationStore {
 
     /** 回写会话（截窗后保存） */
     public void save(String conversationId, String kbId, List<Map<String, Object>> messages) {
-        conversations.put(conversationId, new Conversation(kbId, trim(new ArrayList<>(messages))));
+        Conversation conversation = new Conversation(kbId, trim(new ArrayList<>(messages)));
+        if (records.insertIfAbsent(RECORD_TYPE, conversationId, conversation)) {
+            return;
+        }
+        Conversation existing = records.find(RECORD_TYPE, conversationId, Conversation.class).orElseThrow();
+        if (!existing.kbId().equals(kbId)) {
+            throw new IllegalArgumentException("conversationId 属于其他知识库，请创建新会话");
+        }
+        records.put(RECORD_TYPE, conversationId, conversation);
     }
 
     public String newConversationId() {

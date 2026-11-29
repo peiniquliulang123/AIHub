@@ -1,5 +1,7 @@
 package com.aihub.rag.runtime.tools;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -19,10 +21,12 @@ import com.aihub.rag.runtime.ToolContext;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class TicketStoreIdempotencyTest {
 
-    private final TicketStore tickets = new TicketStore();
+    private final JdbcTemplate jdbc = TestDatabase.jdbc();
+    private final TicketStore tickets = new TicketStore(jdbc);
     private final CreateTicketTool tool = new CreateTicketTool(tickets);
     private final Map<String, Object> args = Map.of("title", "检查设备", "detail", "压力异常");
 
@@ -38,7 +42,9 @@ class TicketStoreIdempotencyTest {
                 futures.add(executor.submit(() -> {
                     ready.countDown();
                     assertTrue(start.await(5, TimeUnit.SECONDS));
-                    return tickets.create("检查设备", "压力异常", "medium", "run/call");
+                    // 独立对象与连接共同竞争数据库唯一键，避免只验证同一对象内的锁。
+                    return new TicketStore(new JdbcTemplate(jdbc.getDataSource()))
+                            .create("检查设备", "压力异常", "medium", "run/call");
                 }));
             }
             assertTrue(ready.await(5, TimeUnit.SECONDS));
@@ -74,6 +80,22 @@ class TicketStoreIdempotencyTest {
         var second = tickets.create("标题", "描述", "medium", "second");
         assertNotEquals(first.get("id"), second.get("id"));
         assertEquals(2, tickets.size());
+    }
+
+    @Test
+    @DisplayName("重新创建存储对象后，工单和幂等凭证仍可查询，重复创建复用原结果")
+    void committedTicketsSurviveFreshStoreWithoutReusingMemory() {
+        var original = tickets.create("持久工单", "E203 压力异常", "high", "durable-key");
+        TicketStore restarted = new TicketStore(new JdbcTemplate(jdbc.getDataSource()));
+        assertEquals(original, restarted.findByIdempotencyKey("durable-key").orElseThrow());
+        assertEquals(original, restarted.create("持久工单", "E203 压力异常", "high", "durable-key"));
+        assertThrows(IllegalArgumentException.class,
+                () -> restarted.create("其他任务", "E203 压力异常", "high", "durable-key"));
+        var next = restarted.create("第二张", "", "low", "other-key");
+        assertNotEquals(original.get("id"), next.get("id"));
+        assertEquals(2, restarted.size());
+        assertEquals(List.of(original), restarted.search("e203"));
+        assertEquals(2, tickets.size(), "旧对象同样从数据库读取最新业务记录");
     }
 
     @Test

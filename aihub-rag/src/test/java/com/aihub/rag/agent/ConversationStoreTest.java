@@ -1,5 +1,7 @@
 package com.aihub.rag.agent;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -9,14 +11,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.aihub.rag.store.JdbcRecordStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /** 截窗必须保留完整用户轮次，否则 OpenAI 会拒绝孤立的 tool 消息。 */
 class ConversationStoreTest {
 
     @Test
     void oldTurnsAreRemovedAtUserBoundaryWithToolPairsIntact() {
-        ConversationStore store = new ConversationStore();
+        ConversationStore store = new ConversationStore(TestDatabase.records());
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(Map.of("role", "system", "content", "系统提示"));
         for (int i = 0; i < 8; i++) {
@@ -44,7 +49,7 @@ class ConversationStoreTest {
 
     @Test
     void aLongSingleTurnIsNeverCutThroughItsToolCalls() {
-        ConversationStore store = new ConversationStore();
+        ConversationStore store = new ConversationStore(TestDatabase.records());
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(Map.of("role", "system", "content", "提示"));
         messages.add(Map.of("role", "user", "content", "复杂问题"));
@@ -62,8 +67,34 @@ class ConversationStoreTest {
 
     @Test
     void conversationCannotBeReusedForAnotherKnowledgeBase() {
-        ConversationStore store = new ConversationStore();
+        ConversationStore store = new ConversationStore(TestDatabase.records());
         store.save("conversation", "kb-a", store.load(null, "kb-a", "问题"));
         assertThrows(IllegalArgumentException.class, () -> store.load("conversation", "kb-b", "问题"));
+    }
+
+    @Test
+    void messagesAndKnowledgeBaseBindingSurviveFreshStore() {
+        JdbcTemplate jdbc = TestDatabase.jdbc();
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        ConversationStore original = new ConversationStore(new JdbcRecordStore(jdbc, mapper));
+        var messages = original.load(null, "kb-a", "先查 E203");
+        messages.add(Map.of("role", "assistant", "tool_calls", List.of(Map.of("id", "lookup"))));
+        messages.add(Map.of("role", "tool", "tool_call_id", "lookup", "content", "处理流程"));
+        messages.add(Map.of("role", "assistant", "content", "根据资料检查设备"));
+        original.save("durable-conversation", "kb-a", messages);
+
+        ConversationStore restarted = new ConversationStore(new JdbcRecordStore(
+                new JdbcTemplate(jdbc.getDataSource()), mapper));
+        var loaded = restarted.load("durable-conversation", "kb-a", "接下来呢？");
+        assertThat(loaded).hasSize(6);
+        assertThat(loaded.get(1).get("content")).isEqualTo("先查 E203");
+        assertThat(loaded.get(3).get("tool_call_id")).isEqualTo("lookup");
+        assertThat(loaded.get(5).get("content")).isEqualTo("接下来呢？");
+        assertThrows(IllegalArgumentException.class,
+                () -> restarted.load("durable-conversation", "kb-b", "跨库问题"));
+        assertThrows(IllegalArgumentException.class,
+                () -> restarted.save("durable-conversation", "kb-b", List.of(Map.of("role", "user"))));
+        assertThat(original.load("durable-conversation", "kb-a", "再次查询").get(1).get("content"))
+                .isEqualTo("先查 E203");
     }
 }

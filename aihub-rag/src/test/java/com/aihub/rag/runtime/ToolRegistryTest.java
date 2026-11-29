@@ -1,5 +1,7 @@
 package com.aihub.rag.runtime;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -23,7 +25,7 @@ class ToolRegistryTest {
 
     private final RuntimeSettings settings =
             RuntimeSettings.of(8, 8, 10_000, 10_000, true, "create_ticket");
-    private final TicketStore tickets = new TicketStore();
+    private final TicketStore tickets = new TicketStore(TestDatabase.jdbc());
 
     private ToolRegistry registryWith(List<ToolSource> sources) {
         return new ToolRegistry(

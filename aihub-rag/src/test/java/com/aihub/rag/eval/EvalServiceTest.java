@@ -1,5 +1,7 @@
 package com.aihub.rag.eval;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,7 +30,7 @@ class EvalServiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final InMemoryRagStore store = new InMemoryRagStore();
-    private final EvalStore evalStore = new EvalStore();
+    private final EvalStore evalStore = new EvalStore(TestDatabase.records());
     private final RagChatService chat = mock(RagChatService.class);
     private final EmbeddingClient embed = mock(EmbeddingClient.class);
     private final GatewayChatClient gateway = mock(GatewayChatClient.class);

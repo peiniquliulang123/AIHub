@@ -122,7 +122,8 @@ class WorkflowBenchmark {
     private Cell measureCell(int round, int order, int concurrency, Shape shape) throws InterruptedException {
         ThreadMXBean threads = ManagementFactory.getThreadMXBean();
         WorkflowEngine engine = new WorkflowEngine(List.of(new StartNodeExecutor(),
-                new DelayedIndependentTask(), new JoinTask()), JSON);
+                new DelayedIndependentTask(), new JoinTask()), JSON,
+                com.aihub.rag.support.TestDatabase.records());
         try {
             WorkflowDsl graph = graph(shape);
             int before = threads.getThreadCount();

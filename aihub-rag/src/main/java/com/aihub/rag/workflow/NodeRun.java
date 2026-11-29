@@ -22,6 +22,15 @@ public class NodeRun {
         return new Snapshot(nodeId, type, status, attempt, output, error);
     }
 
+    static NodeRun restore(Snapshot snapshot) {
+        NodeRun node = new NodeRun(snapshot.nodeId(), snapshot.type());
+        node.status = snapshot.status();
+        node.attempt = snapshot.attempt();
+        node.output = snapshot.output();
+        node.error = snapshot.error();
+        return node;
+    }
+
     public String nodeId() {
         return nodeId;
     }

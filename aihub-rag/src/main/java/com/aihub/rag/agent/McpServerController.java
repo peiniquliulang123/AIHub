@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.aihub.rag.chat.RagChatService;
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,10 +42,10 @@ public class McpServerController {
     private static final String PROTOCOL_VERSION = "2024-11-05";
 
     private final RagChatService ragChatService;
-    private final InMemoryRagStore store;
+    private final RagStore store;
     private final ObjectMapper objectMapper;
 
-    public McpServerController(RagChatService ragChatService, InMemoryRagStore store,
+    public McpServerController(RagChatService ragChatService, RagStore store,
                                ObjectMapper objectMapper) {
         this.ragChatService = ragChatService;
         this.store = store;

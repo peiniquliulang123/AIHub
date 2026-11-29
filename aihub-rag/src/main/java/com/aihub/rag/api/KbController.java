@@ -1,14 +1,16 @@
 package com.aihub.rag.api;
 
 import java.util.List;
+import java.util.Map;
 
-import com.aihub.rag.chat.RagChatService;
 import com.aihub.rag.ingest.IngestionService;
 import com.aihub.rag.kb.Document;
 import com.aihub.rag.kb.KnowledgeBase;
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,16 +28,17 @@ import org.springframework.web.multipart.MultipartFile;
  *   POST /v1/kb/{kbId}/documents/text    纯文本文档入库（异步）
  *   POST /v1/kb/{kbId}/documents         文件入库（multipart，PDF/Word/TXT/MD）
  *   GET  /v1/kb/{kbId}/documents/{docId} 文档入库状态
+ *   POST /v1/kb/{kbId}/documents/{docId}/retry 使用持久化原始资料重试
  * </pre>
  */
 @RestController
 @RequestMapping("/v1/kb")
 public class KbController {
 
-    private final InMemoryRagStore store;
+    private final RagStore store;
     private final IngestionService ingestionService;
 
-    public KbController(InMemoryRagStore store, IngestionService ingestionService) {
+    public KbController(RagStore store, IngestionService ingestionService) {
         this.store = store;
         this.ingestionService = ingestionService;
     }
@@ -96,6 +99,24 @@ public class KbController {
                 .filter(d -> d.kbId().equals(kbId))
                 .orElseThrow(() -> new IllegalArgumentException("文档不存在: " + docId));
         return toView(doc);
+    }
+
+    @PostMapping("/{kbId}/documents/{docId}/retry")
+    public DocView retry(@PathVariable String kbId, @PathVariable String docId) {
+        Document doc = store.doc(docId).filter(d -> d.kbId().equals(kbId))
+                .orElseThrow(() -> new IllegalArgumentException("文档不存在: " + docId));
+        ingestionService.retry(doc);
+        return toView(store.doc(docId).orElseThrow());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Object> invalid(IllegalArgumentException error) {
+        return ResponseEntity.badRequest().body(Map.of("error", error.getMessage()));
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Object> conflict(IllegalStateException error) {
+        return ResponseEntity.status(409).body(Map.of("error", error.getMessage()));
     }
 
     private void requireKb(String kbId) {

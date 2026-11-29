@@ -34,10 +34,10 @@ public class EvalController {
 
     private final EvalService evalService;
     private final EvalStore evalStore;
-    private final com.aihub.rag.store.InMemoryRagStore store;
+    private final com.aihub.rag.store.RagStore store;
 
     public EvalController(EvalService evalService, EvalStore evalStore,
-                          com.aihub.rag.store.InMemoryRagStore store) {
+                          com.aihub.rag.store.RagStore store) {
         this.evalService = evalService;
         this.evalStore = evalStore;
         this.store = store;

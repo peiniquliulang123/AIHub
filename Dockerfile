@@ -10,7 +10,7 @@ RUN --mount=type=cache,target=/root/.m2,sharing=locked \
 FROM eclipse-temurin:17-jre-jammy
 RUN useradd --system --uid 10001 --create-home aihub
 WORKDIR /app
-RUN mkdir logs && chown aihub:aihub /app /app/logs
+RUN mkdir -p logs data/lucene data/runtime && chown -R aihub:aihub /app
 ARG MODULE=aihub-rag
 COPY --from=build --chown=aihub:aihub /workspace/${MODULE}/target/${MODULE}-0.1.0-SNAPSHOT.jar /app/app.jar
 USER aihub

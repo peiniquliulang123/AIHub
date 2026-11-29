@@ -14,16 +14,10 @@ import com.aihub.rag.kb.Document;
 import com.aihub.rag.kb.DocumentStatus;
 import com.aihub.rag.kb.KnowledgeBase;
 
-import org.springframework.stereotype.Component;
-
 /**
- * 内存元数据存储（KB / 文档 / 切片）。
- *
- * <p>接口形态保持与将来 MySQL 实现一致：表结构设计见 docs/design/总体设计.md 第 4 节，
- * 部署阶段替换实现即可，上层服务零改动。
+ * Isolated in-memory fixture for mechanism tests. Production is wired to JdbcRagStore.
  */
-@Component
-public class InMemoryRagStore {
+public class InMemoryRagStore implements RagStore {
 
     private final Map<String, KnowledgeBase> kbs = new ConcurrentHashMap<>();
     private final Map<String, Document> docs = new ConcurrentHashMap<>();
@@ -31,6 +25,7 @@ public class InMemoryRagStore {
     private final Map<String, Chunk> chunks = new ConcurrentHashMap<>();
     private final Map<String, List<String>> docChunkIds = new ConcurrentHashMap<>();
     private final Map<String, AtomicLong> revisions = new ConcurrentHashMap<>();
+    private final Map<String, DocumentSource> sources = new ConcurrentHashMap<>();
 
     // ---------------------------------------------------------------- KB
 
@@ -141,5 +136,14 @@ public class InMemoryRagStore {
             }
         }
         return out;
+    }
+
+    public void saveSource(String docId, DocumentSource source) { sources.put(docId, source); }
+    public Optional<DocumentSource> source(String docId) { return Optional.ofNullable(sources.get(docId)); }
+    public synchronized boolean retryFailedDocument(String docId) {
+        Document doc = docs.get(docId);
+        if (doc == null || doc.status() != DocumentStatus.FAILED) { return false; }
+        updateDocStatus(docId, DocumentStatus.UPLOADED);
+        return true;
     }
 }

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.aihub.rag.support.TestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -32,7 +33,7 @@ class WorkflowEngineTest {
                 List.of(new com.aihub.rag.workflow.exec.StartNodeExecutor(),
                         new com.aihub.rag.workflow.exec.TemplateNodeExecutor(),
                         new com.aihub.rag.workflow.exec.FailNodeExecutor()),
-                mapper);
+                mapper, TestDatabase.records());
         engines.add(engine);
         return engine;
     }
@@ -219,7 +220,8 @@ class WorkflowEngineTest {
                 return "迟到的结果";
             }
         };
-        WorkflowEngine engine = new WorkflowEngine(List.of(new com.aihub.rag.workflow.exec.StartNodeExecutor(), slow), mapper);
+        WorkflowEngine engine = new WorkflowEngine(List.of(new com.aihub.rag.workflow.exec.StartNodeExecutor(), slow),
+                mapper, TestDatabase.records());
         engines.add(engine);
         WorkflowRun run = engine.start(new WorkflowDsl("1.0", List.of(
                 new WorkflowDsl.NodeDef("start", "start", Map.of()),
@@ -247,7 +249,8 @@ class WorkflowEngineTest {
                 }
             }
         };
-        WorkflowEngine engine = new WorkflowEngine(List.of(new com.aihub.rag.workflow.exec.StartNodeExecutor(), delay), mapper);
+        WorkflowEngine engine = new WorkflowEngine(List.of(new com.aihub.rag.workflow.exec.StartNodeExecutor(), delay),
+                mapper, TestDatabase.records());
         engines.add(engine);
         WorkflowRun run = engine.start(new WorkflowDsl("1.0", List.of(
                 new WorkflowDsl.NodeDef("start", "start", Map.of()),

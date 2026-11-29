@@ -240,9 +240,7 @@ public class AgentRuntime {
         }
         try {
             if (!run.stateEnum().terminal()) {
-                run.transition(RunState.CANCELLED);
-                run.event("run_cancelled", "用户取消");
-                checkpoint(run);
+                checkpointTransition(run, RunState.CANCELLED, "run_cancelled", "用户取消");
             }
             return run;
         } finally {
@@ -308,6 +306,7 @@ public class AgentRuntime {
                 }
                 checkpoint(run);
             } catch (CheckpointFailure e) {
+                // Restore an already committed cancellation; this does not announce a new terminal result.
                 if (cancelled) run.transition(RunState.CANCELLED);
                 throw e;
             }
@@ -332,9 +331,7 @@ public class AgentRuntime {
             Map<String, RuntimeTool> available = tools.resolve();
             while (true) {
                 if (run.cancelRequested && !run.stateEnum().terminal()) {
-                    run.transition(RunState.CANCELLED);
-                    run.event("run_cancelled", "用户取消");
-                    checkpoint(run);
+                    checkpointTransition(run, RunState.CANCELLED, "run_cancelled", "用户取消");
                     return;
                 }
                 if (!step(run, available)) {
@@ -348,9 +345,9 @@ public class AgentRuntime {
             log.error("[runtime] 运行异常 runId={}", run.id, e);
             try {
                 run.error = rootMessage(e);
-                run.transition(hasUncertainWrites(run) ? RunState.NEEDS_RECONCILE : RunState.FAILED);
-                run.event(hasUncertainWrites(run) ? "reconcile_required" : "run_failed", run.error);
-                checkpoint(run);
+                boolean uncertain = hasUncertainWrites(run);
+                checkpointTransition(run, uncertain ? RunState.NEEDS_RECONCILE : RunState.FAILED,
+                        uncertain ? "reconcile_required" : "run_failed", run.error);
             } catch (Exception saveError) {
                 log.error("[runtime] 失败状态落盘也失败 runId={}", run.id, saveError);
             }
@@ -455,9 +452,7 @@ public class AgentRuntime {
             run.answer = answer;
             run.messages.add(Map.of("role", "assistant", "content", answer));
             run.skipRemainingSteps();
-            run.transition(RunState.SUCCEEDED);
-            run.event("run_succeeded", preview(answer));
-            checkpoint(run);
+            checkpointTransition(run, RunState.SUCCEEDED, "run_succeeded", preview(answer));
             return false;
         }
 
@@ -704,6 +699,28 @@ public class AgentRuntime {
         }
     }
 
+    /**
+     * Query snapshots and SSE cannot observe a terminal transition before its checkpoint commits.
+     * Model and tool calls take place outside this monitor so progress queries remain available.
+     */
+    private void checkpointTransition(AgentRun run, RunState next, String eventType, String detail) {
+        synchronized (run) {
+            int previousEvents = run.events.size();
+            long previousFinishedAt = run.finishedAtMs;
+            run.transition(next);
+            run.event(eventType, detail);
+            try {
+                checkpoint(run);
+            } catch (CheckpointFailure e) {
+                // checkpoint has already changed the state to INTERRUPTED / NEEDS_RECONCILE.
+                // A failed acknowledgement is uncertain: do not publish its completion event locally.
+                run.events.subList(previousEvents, run.events.size()).clear();
+                run.finishedAtMs = previousFinishedAt;
+                throw e;
+            }
+        }
+    }
+
     /** 不再用 FAILED 覆盖可能已提交的意图/结果；调用方必须停止驱动并显式核查。 */
     private void checkpoint(AgentRun run) {
         try {
@@ -743,9 +760,7 @@ public class AgentRuntime {
             log.warn("[runtime] runId={} {}", run.id, run.error);
         }
         run.skipRemainingSteps();
-        run.transition(RunState.EXPIRED);
-        run.event("run_expired", reason);
-        checkpoint(run);
+        checkpointTransition(run, RunState.EXPIRED, "run_expired", reason);
     }
 
     private String exhausted(AgentRun run) {

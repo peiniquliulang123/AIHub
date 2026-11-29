@@ -5,7 +5,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.aihub.rag.agent.AgentService;
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 
@@ -30,7 +30,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class AgentController {
 
     private final AgentService agentService;
-    private final InMemoryRagStore store;
+    private final RagStore store;
     private final ObjectMapper objectMapper;
 
     private final ExecutorService sseExecutor = Executors.newFixedThreadPool(8, r -> {
@@ -39,7 +39,7 @@ public class AgentController {
         return t;
     });
 
-    public AgentController(AgentService agentService, InMemoryRagStore store, ObjectMapper objectMapper) {
+    public AgentController(AgentService agentService, RagStore store, ObjectMapper objectMapper) {
         this.agentService = agentService;
         this.store = store;
         this.objectMapper = objectMapper;

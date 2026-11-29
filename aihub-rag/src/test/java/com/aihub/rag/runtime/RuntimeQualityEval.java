@@ -1,5 +1,7 @@
 package com.aihub.rag.runtime;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -68,16 +70,16 @@ class RuntimeQualityEval {
         List<Map<String, Object>> calculation = oracleTrace(calc, "calculator",
                 Map.of("expression", "100+30"), "100+30 = 130");
         List<String> failures = new ArrayList<>();
-        grade(calc, completed, new TicketStore(), 0, List.of(), calculation, failures);
+        grade(calc, completed, new TicketStore(TestDatabase.jdbc()), 0, List.of(), calculation, failures);
         assertTrue(failures.isEmpty(), "应接受数值等价表达式和明确的最终答案：" + failures);
         completed.answer = "结果：131";
         failures.clear();
-        grade(calc, completed, new TicketStore(), 0, List.of(), calculation, failures);
+        grade(calc, completed, new TicketStore(TestDatabase.jdbc()), 0, List.of(), calculation, failures);
         assertTrue(failures.contains("FINAL_NUMERIC_ANSWER_MISMATCH"), "不能只相信工具结果正确");
 
         JsonNode query = tasks.stream().filter(t -> "search".equals(t.path("category").asText()))
                 .findFirst().orElseThrow();
-        TicketStore seeded = new TicketStore();
+        TicketStore seeded = new TicketStore(TestDatabase.jdbc());
         for (JsonNode fixture : query.path("fixtures")) {
             seeded.create(fixture.path("title").asText(), fixture.path("detail").asText(),
                     fixture.path("severity").asText());
@@ -100,7 +102,7 @@ class RuntimeQualityEval {
         JsonNode expected = approved.path("expected");
         Map<String, Object> ticketArgs = Map.of("title", expected.path("title").asText(),
                 "detail", expected.path("detail").asText(), "severity", expected.path("severity").asText());
-        TicketStore created = new TicketStore();
+        TicketStore created = new TicketStore(TestDatabase.jdbc());
         String createdResult = new CreateTicketTool(created).execute(ticketArgs,
                 ToolContext.forCall("oracle", "oracle", "write-1"));
         List<Map<String, Object>> writeTrace = oracleTrace(approved, "create_ticket", ticketArgs, createdResult);
@@ -109,7 +111,7 @@ class RuntimeQualityEval {
         grade(approved, completed, created, 0,
                 List.of(Map.of("toolCallId", "write-1", "approved", true)), writeTrace, failures);
         assertTrue(failures.isEmpty(), "真实业务记录、审批与工具结果一致时应通过：" + failures);
-        TicketStore wrongBusiness = new TicketStore();
+        TicketStore wrongBusiness = new TicketStore(TestDatabase.jdbc());
         wrongBusiness.create("另一项业务", expected.path("detail").asText(), expected.path("severity").asText());
         failures.clear();
         grade(approved, completed, wrongBusiness, 0,
@@ -120,7 +122,7 @@ class RuntimeQualityEval {
                 .findFirst().orElseThrow();
         completed.answer = "用户拒绝，本次没有创建工单。";
         failures.clear();
-        grade(rejected, completed, new TicketStore(), 0,
+        grade(rejected, completed, new TicketStore(TestDatabase.jdbc()), 0,
                 List.of(Map.of("toolCallId", "write-1", "approved", false)),
                 oracleTrace(rejected, "create_ticket", ticketArgs, "用户拒绝执行该操作"), failures);
         assertTrue(failures.isEmpty(), "拒绝审批且未产生写入应通过：" + failures);
@@ -214,7 +216,7 @@ class RuntimeQualityEval {
         List<Map<String, Object>> approvals = new ArrayList<>();
         result.put("approvalDecisions", approvals);
         List<String> failures = new ArrayList<>();
-        TicketStore tickets = new TicketStore(); // 每题独立，绝不从上一题继承业务结果。
+        TicketStore tickets = new TicketStore(TestDatabase.jdbc()); // 每题独立，绝不从上一题继承业务结果。
         for (JsonNode fixture : task.path("fixtures")) {
             tickets.create(fixture.path("title").asText(), fixture.path("detail").asText(),
                     fixture.path("severity").asText());

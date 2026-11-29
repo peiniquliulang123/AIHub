@@ -1,5 +1,7 @@
 package com.aihub.rag.agent;
 
+import com.aihub.rag.support.TestDatabase;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -22,7 +24,7 @@ class AgentServiceTest {
     private final GatewayChatClient gateway = mock(GatewayChatClient.class);
     private final McpClient mcp = mock(McpClient.class);
     private final InMemoryRagStore store = new InMemoryRagStore();
-    private final ConversationStore memory = new ConversationStore();
+    private final ConversationStore memory = new ConversationStore(TestDatabase.records());
     private final String kbId = store.createKb("运维").id();
 
     private AgentService agent(int maxRounds) {

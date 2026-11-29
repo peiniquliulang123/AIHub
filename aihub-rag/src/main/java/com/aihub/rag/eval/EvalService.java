@@ -16,7 +16,7 @@ import com.aihub.rag.embed.EmbeddingClient;
 import com.aihub.rag.kb.Chunk;
 import com.aihub.rag.kb.Document;
 import com.aihub.rag.kb.DocumentStatus;
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -51,14 +51,14 @@ public class EvalService {
     });
 
     private final RagProperties properties;
-    private final InMemoryRagStore store;
+    private final RagStore store;
     private final EvalStore evalStore;
     private final RagChatService ragChatService;
     private final EmbeddingClient embeddingClient;
     private final com.aihub.rag.chat.GatewayChatClient gatewayChatClient;
     private final ObjectMapper objectMapper;
 
-    public EvalService(RagProperties properties, InMemoryRagStore store, EvalStore evalStore,
+    public EvalService(RagProperties properties, RagStore store, EvalStore evalStore,
                        RagChatService ragChatService, EmbeddingClient embeddingClient,
                        com.aihub.rag.chat.GatewayChatClient gatewayChatClient, ObjectMapper objectMapper) {
         this.properties = properties;

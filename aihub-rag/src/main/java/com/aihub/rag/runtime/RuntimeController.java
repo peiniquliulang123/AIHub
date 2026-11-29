@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -56,7 +56,7 @@ public class RuntimeController {
     private final AgentRuntime runtime;
     private final RuntimeSettings settings;
     private final ToolRegistry registry;
-    private final InMemoryRagStore store;
+    private final RagStore store;
 
     private final ExecutorService sse = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "runtime-sse");
@@ -65,7 +65,7 @@ public class RuntimeController {
     });
 
     public RuntimeController(AgentRuntime runtime, RuntimeSettings settings,
-                             ToolRegistry registry, InMemoryRagStore store) {
+                             ToolRegistry registry, RagStore store) {
         this.runtime = runtime;
         this.settings = settings;
         this.registry = registry;

@@ -8,7 +8,7 @@ import java.util.function.Consumer;
 
 import com.aihub.rag.chat.GatewayChatClient;
 import com.aihub.rag.config.RagProperties;
-import com.aihub.rag.store.InMemoryRagStore;
+import com.aihub.rag.store.RagStore;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,13 +38,13 @@ public class AgentService {
     private final RagProperties properties;
     private final GatewayChatClient gatewayChatClient;
     private final McpClient mcpClient;
-    private final InMemoryRagStore store;
+    private final RagStore store;
     private final ConversationStore conversationStore;
     private final ObjectMapper objectMapper;
 
     public AgentService(RagProperties properties, GatewayChatClient gatewayChatClient,
                         McpClient mcpClient,
-                        InMemoryRagStore store, ConversationStore conversationStore,
+                        RagStore store, ConversationStore conversationStore,
                         ObjectMapper objectMapper) {
         this.properties = properties;
         this.gatewayChatClient = gatewayChatClient;

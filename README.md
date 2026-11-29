@@ -7,14 +7,15 @@
 ## ✨ 功能特性
 
 - 🚪 **模型网关（W1-W2 已实现）**：OpenAI 兼容协议统一接入 Qwen / DeepSeek / GLM；SSE 流式透传；令牌桶限流（apiKey+model 维度，内存实现，Redis Lua 实现就绪待接入）；Resilience4j 按供应商熔断 + 备用模型降级链；上游 429/5xx 指数退避重试（尊重 Retry-After）；用量异步批量落盘（JSONL，首 token 延迟 / tokens / 供应商全记录）
-- 📚 **知识库 RAG（W3-W4 已实现）**：Tika 解析（PDF/Word/MD/TXT）→ 结构化切片（Markdown 标题路径作上下文）→ text-embedding-v3 (1024维) 向量化；**双路召回**：内嵌向量库（余弦）+ Lucene BM25（SmartCN 分词）→ **RRF 融合（k=60）** → gte-rerank-v2 精排（未开通自动降级 RRF）；答案带 [n] 引用溯源（精确到小节标题路径）
-- 🧩 **工作流编排（W6 离线端到端验收通过）**：自研 DSL + DAG 前沿调度，支持并行汇聚、条件分支、进程内断点恢复、有界节点重试/超时；SSE 执行事件支持重放；节点执行器 SPI（start/template/llm/knowledge_retrieval）
+- 📚 **知识库 RAG（W3-W4 已实现）**：Tika 解析（PDF/Word/MD/TXT）→ 结构化切片（Markdown 标题路径作上下文）→ text-embedding-v3 (1024维) 向量化；**双路召回**：MySQL 向量存储（Java 余弦扫描）+ 磁盘 Lucene BM25（SmartCN 分词）→ **RRF 融合（k=60）** → gte-rerank-v2 精排（未开通自动降级 RRF）；答案带 [n] 引用溯源（精确到小节标题路径）
+- 🧩 **工作流编排（W6 + 持久化）**：自研 DSL + DAG 前沿调度，支持并行汇聚、条件分支、MySQL 检查点与跨重启显式恢复、有界节点重试/超时；SSE 执行事件支持重放；节点执行器 SPI（start/template/llm/knowledge_retrieval）
 - 🤖 **Agent（W7 离线端到端验收通过）**：Function Calling 循环 + 实际 **MCP HTTP** 工具发现/调用 + 完整轮次窗口记忆；工具失败回填、轮次耗尽收尾、会话绑定知识库；SSE 输出工具轨迹与答案。内置巡检工具明确返回静态演示数据
 - 📊 **评测体系（W5 离线 HTTP 集成验收已补齐，真实模型质量待测）**：LLM 从切片生成评测集（记录 golden chunk）、recall@5 / MRR@10 / LLM-as-judge 答案正确率、**四种检索模式消融对比**（FULL/NO_RERANK/VECTOR_ONLY/BM25_ONLY）；报告记录精排实际生效次数，提供一键评测脚本
 - ⚡ **语义缓存（W8 已实现）**：归一化精确命中先于 embedding，相似问答按余弦阈值复用答案与引用；按知识库/资料版本/模型隔离，TTL + LRU 有界存储，提供命中统计；告警码或数值不同不共享答案，评测绕过缓存
 - 🧠 **Agent Runtime（W9 已实现）**：把「一次任务」做成可持久化的运行对象——状态机（QUEUED/PLANNING/ACTING/WAITING_APPROVAL/INTERRUPTED/SUCCEEDED/FAILED/CANCELLED/EXPIRED）、每步落盘检查点、**进程重启后从断点 resume**；显式计划 + 四维预算（模型调用/工具调用/token 估算/墙钟）+ **写工具人工审批**（挂起、批准、拒绝都以工具结果回填）+ 一轮多工具并行执行且消息按调用序回填；全部通过 `POST /v1/runtime/runs` 提交并由事件流观察
 - 🖥️ **轻量管理台**：无额外前端依赖，随 RAG 服务提供知识库/上传/问答/Agent/工作流/评测/缓存页面；桌面及窄屏浏览器验收通过，密钥只留当前页面内存
 - 📖 **[Agent 开发学习与面试指南](docs/interview/AIHub-Agent开发学习与面试指南.md)**：面向熟悉 Java、首次接触本项目的读者，按任务链路讲解工具协议、运行状态、审批恢复、RAG、评测与源码阅读，附复现练习和面试追问
+- 💾 **[MySQL 持久化与重启恢复](docs/design/持久化存储.md)**：保存知识库、原始上传、切片向量、会话、工单幂等凭证、Runtime、工作流与评测；支持旧 JSON 检查点导入、文档重试和磁盘索引重建
 - 📋 **[开发进度与交接文档](docs/PROGRESS.md)**：精确到验证程度的完成度、待办优先级、环境与踩坑清单
 - 🗺️ **[开发路线图（W10+）](docs/ROADMAP.md)**：行业难题映射（可靠性/上下文工程/规划/多智能体/轨迹评测/安全/可观测）、里程碑计划、可直接派活的缺陷清单、给 AI 编码助手的执行约定
 
@@ -27,8 +28,9 @@
                             ▼    │
                       Tika / 切片 / 向量化（进程内异步流水线）
   AI 能力：text-embedding-v3 · gte-rerank-v2（直连） · 对话走网关
-  Agent Runtime：运行状态机 → 检查点（./data/runtime/*.json）→ 计划/预算/审批/恢复
-  存储：内嵌（元数据/向量/Lucene 内存索引）· 部署阶段切换 MySQL/Milvus/ES/ClickHouse
+  Agent Runtime：运行状态机 → MySQL 检查点 → 计划/预算/审批/恢复
+  存储：MySQL（业务数据/原始上传/向量/运行聚合）+ 磁盘 Lucene（启动从切片重建）
+  旧 ./data/runtime/*.json：只导入数据库中缺失的运行，原文件保留
 ```
 
 ## 📊 实现状态（诚实清单）
@@ -37,15 +39,16 @@
 |---|---|---|
 | 模型网关 | ✅ 限流/熔断降级/重试/计量全链路真实运行 | 限流切 Redis Lua（实现已就绪）；计量切 ClickHouse |
 | 文档解析 | ✅ Tika（MD/TXT 已验证，PDF/Word 同链路） | — |
-| 向量检索 | ✅ 内嵌余弦（暴力扫描，千级切片毫秒级） | Milvus（HNSW），接口 `VectorStore` 不变 |
-| 关键词检索 | ✅ 内嵌 Lucene BM25 + SmartCN | Elasticsearch（同为 Lucene BM25 语义） |
+| 向量检索 | ✅ MySQL 保存向量，Java 余弦扫描；重启不重复向量化 | Milvus（HNSW），接口 `VectorStore` 不变 |
+| 关键词检索 | ✅ 磁盘 Lucene BM25 + SmartCN，启动从 READY 切片重建 | Elasticsearch（同为 Lucene BM25 语义） |
 | Rerank | ✅ gte-rerank-v2 真实调用（未开通/失败自动降级 RRF） | — |
-| 元数据存储 | ✅ 内存 | MySQL（表结构见设计文档第 4 节） |
-| 入库流水线 | ✅ 进程内异步状态机 | Kafka 独立 worker |
+| 元数据与原始资料 | ✅ MySQL，切片替换与 revision 更新使用事务 | 增量数据库迁移与备份运维 |
+| 入库流水线 | ✅ 进程内 worker；原始上传持久化，中断标 FAILED，支持同 docId 重试 | Kafka 独立 worker |
 | 前端管理台 | ✅ 随 RAG jar 提供的静态单页，已浏览器验收 | Vue Flow 可视化画布为后续扩展 |
 | 语义缓存 | ✅ 有界内存，精确/语义命中、资料版本失效与统计 | 多实例共享缓存可替换 SemanticCache 实现 |
-| Agent Runtime | ✅ 状态机/检查点/预算/审批/并行工具；M1 首批增加幂等键、意图/结果记录、未知写入核实，磁盘快照为文件 JSON | 运行记录切 MySQL + 多实例租约，避免同一 run 被重复接管 |
-| 部署 | ✅ 双服务 Dockerfile / Compose，健康检查与本机端口绑定 | 持久化数据库与独立中间件部署 |
+| 会话、工单与评测 | ✅ MySQL 保存，工单与唯一幂等键一起提交；未完成评测启动后标为失败 | 按实际需求扩展资源授权和评测调度 |
+| Agent Runtime / 工作流 | ✅ MySQL 检查点与事件，重启后显式恢复；Runtime 兼容旧 JSON 导入 | 多实例租约，避免同一 run 被重复接管 |
+| 部署 | ✅ gateway + rag + MySQL Compose，业务/索引/用量数据卷 | 持久化备份与独立中间件部署 |
 
 详细设计见 [docs/design/总体设计.md](docs/design/总体设计.md)；样例知识库文档见 [docs/sample/运维知识样例.md](docs/sample/运维知识样例.md)。
 
@@ -62,7 +65,9 @@ docker compose ps
 
 Windows PowerShell 可用 `Copy-Item .env.example .env` 复制配置。打开 [管理台](http://localhost:18081/)，在顶部输入 `.env` 的 `AIHUB_API_KEY`（示例值 `sk-aihub-local-dev`），再创建知识库并上传文档。没有百炼 Key 时仍可启动页面、创建知识库和运行基础工作流，向量化及模型功能需要有效 Key。
 
-Compose 默认只向本机暴露 18080/18081；`docker compose down` 停止服务。镜像构建使用 `docker/maven-settings.xml` 的阿里云 Maven 镜像，两个应用共享构建与依赖缓存。**知识库、索引和旧 Agent 会话仍在内存，重启会丢失；新 Runtime 运行记录使用文件快照，恢复取决于数据目录是否保留**；命名卷仅保留网关用量日志。工作流恢复仍仅限进程内；Runtime 可在快照目录保留时恢复，不含跨实例运行接管。
+Compose 默认只向本机暴露 18080/18081 和 MySQL 13306；`docker compose down` 停止服务并保留命名卷。镜像构建使用 `docker/maven-settings.xml` 的阿里云 Maven 镜像，两个应用共享构建与依赖缓存。**业务数据保存在 MySQL 的 `mysql-data` 卷，Lucene 与旧快照导入目录保存在 `rag-data` 卷，用量日志保存在 `usage-logs` 卷。** 不使用 `down -v` 清理需要保留的数据。Runtime 与工作流支持跨进程显式恢复，仍不含多实例运行接管；语义缓存等瞬态状态重启后重新建立。
+
+本地运行 jar 前先启动 MySQL（例如 `docker compose up -d mysql`）。默认 JDBC 地址为 `localhost:13306/aihub`，凭证与 `.env.example` 一致；自定义数据库时设置 `AIHUB_MYSQL_URL`、`AIHUB_MYSQL_USER`、`AIHUB_MYSQL_PASSWORD`。旧版本升级与 JSON 导入步骤见[持久化文档](docs/design/持久化存储.md)。
 
 本地开发前置：JDK 17+、Maven 3.9+；模型功能需要百炼 API Key。
 
@@ -96,7 +101,7 @@ Invoke-RestMethod -Method Post "http://localhost:18081/v1/kb/$($kb.id)/chat" -Bo
 
 ## 工作流、Agent 与缓存验收
 
-`mvn -B -ntp verify` 当前共 **119 项测试**（网关 4 + RAG 115），无需模型 Key。HTTP 集成使用实际入库/索引/调度/MCP/运行时接口，本地模型协议桩提供确定性响应；不据此声称真实模型质量或生产吞吐。
+`mvn -B -ntp verify` 无需模型 Key，默认使用测试依赖中的 H2 MySQL 模式，覆盖 SQL 存储、实际入库/索引/调度/MCP/运行时接口及应用进程强杀后的恢复。本地模型协议桩提供确定性响应；不据此声称真实模型质量或生产吞吐。真实 MySQL 验证入口为 `PersistenceRestartHttpTest`，配置见[持久化验证](docs/design/持久化存储.md#6-验证与复现)。
 
 以下脚本针对已启动的服务；未传 KbId 时，工作流/Agent 脚本自行上传样例。真实模型会产生 API 调用。PowerShell 7 使用 `pwsh -NoProfile -File`，Windows PS 5.1 使用 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
 
@@ -162,11 +167,11 @@ Invoke-WebRequest "http://localhost:18081/v1/runtime/runs/$($run.id)/events?afte
 ### M1 首批：写调用幂等与未知结果核实
 
 - 幂等键由运行时根据 runId + toolCallId 生成 SHA-256，经过 ToolContext 传入，不使用模型提供的键；空/重复调用 ID 在执行前拒绝。
-- 写工具执行前先保存 tool_intent 与参数、审批决定；结果确认后保存 tool_result_recorded，再按原调用顺序整批回填。意图与结果仍在运行快照中，不是独立 WAL，也没有新增 fsync 或多实例租约。
+- 写工具执行前先保存 tool_intent 与参数、审批决定；结果确认后保存 tool_result_recorded，再按原调用顺序整批回填。意图与结果位于 MySQL 运行聚合快照，提交失败会停止驱动；没有独立事件 WAL 或多实例租约。
 - 写后异常或保存结果失败不能当作“确定未执行”。resume 只调用工具的只读 recoverResult；查不到就继续等待核实，不静默重放。查询可见 uncertainCalls（调用 ID、工具、参数与幂等键）。
 - 人工核实通过 POST /v1/runtime/runs/{id}/reconcile 提交 toolCallId 和 result；相同结果重复提交幂等，不允许覆盖已确认结果。核实全部完成后显式 resume；若仍有未批准调用，会继续等待审批。审批策略变严时也重新走审批。
 - 已取消的运行仍可补录未知写入的核实事实，状态保持 CANCELLED，不恢复模型或写工具。记录人工结果不代表系统自动验证了外部事实，调用者应先在业务系统核查。
-- 内置 TicketStore 目前仍是内存实现：有键的创建原子去重，同键不同参数拒绝。完整进程重启丢失业务记录时，无法确认的意图需要人工核实；这不是跨系统 exactly-once。
+- TicketStore 使用 MySQL：工单与唯一幂等键一起提交，同键不同参数拒绝，重启后仍可只读核实。工单提交与运行检查点不是同一事务；没有可用凭证的外部写入仍需人工核实，不是跨系统 exactly-once。
 
 ~~~powershell
 # 先查询 uncertainCalls，并到业务系统核查实际结果，再记录已核实事实
@@ -177,7 +182,7 @@ Invoke-RestMethod -Method Post "http://localhost:18081/v1/runtime/runs/$($run.id
 Invoke-RestMethod -Method Post "http://localhost:18081/v1/runtime/runs/$($run.id)/resume" -Headers $h
 ~~~
 
-本批不含步骤级重试与补偿登记，M1 整体仍在进行中。Runtime 快照默认位于容器文件系统，现有 Compose 未挂载运行数据卷；重建容器不会保留这些文件，需要自行配置持久卷后再声称跨容器恢复。
+本批不含步骤级重试与补偿登记，M1 整体仍在进行中。Runtime 新检查点写入 MySQL，旧 JSON 目录只作为导入来源；Compose 已提供持久卷。数据库、索引和旧快照的备份责任见[持久化存储](docs/design/持久化存储.md)。
 
 设计细节与已知限制见 [docs/design/运行时设计.md](docs/design/运行时设计.md)。
 
@@ -230,7 +235,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-test-eval.ps1
 - [x] W9 Agent Runtime：运行状态机 + 检查点/崩溃恢复 + 显式计划 + 四维预算 + 写工具审批 + 并行工具 + 运行 API
 - [ ] W9+ 运行时增强：计划步骤级重试、幂等键（写工具去重）、跨实例运行租约、管理台运行视图
 - [ ] v0.1.0 发布：真实模型评测与人工校准、代表性压测、发布打包
-- [ ] 持久化部署升级：MySQL/Milvus/ES/ClickHouse/Kafka/Redis；可视化画布与 JDK 21 虚拟线程
+- [x] MySQL 业务持久化、磁盘 Lucene、文档原始资料重试与跨进程恢复
+- [ ] 按需升级 Milvus/ES/ClickHouse/Kafka/Redis；可视化画布与 JDK 21 虚拟线程
 
 ## License
 

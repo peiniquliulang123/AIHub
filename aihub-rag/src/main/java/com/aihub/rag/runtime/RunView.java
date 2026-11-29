@@ -34,27 +34,30 @@ public record RunView(
     }
 
     public static RunView of(AgentRun run, RuntimeSettings settings) {
-        PlanStep current = run.currentStep();
-        return new RunView(
-                run.id,
-                run.kbId,
-                run.question,
-                run.state,
-                run.plan == null ? List.of() : new ArrayList<>(run.plan),
-                current == null ? null : current.id() + " " + current.goal(),
-                new ArrayList<>(run.pendingApprovals),
-                run.toolExecutions.values().stream()
-                        .filter(e -> e.sideEffect() && !e.completed()).toList(),
-                run.answer,
-                run.error,
-                run.modelCalls,
-                run.toolCalls,
-                run.tokensEstimated,
-                run.elapsedMs(),
-                run.messages.size(),
-                run.startedAtMs,
-                run.finishedAtMs,
-                new BudgetView(settings.maxModelCalls(), settings.maxToolCalls(),
-                        settings.maxTokens(), settings.deadlineMs()));
+        // Terminal transitions hold this monitor through their SQL commit, not through model calls.
+        synchronized (run) {
+            PlanStep current = run.currentStep();
+            return new RunView(
+                    run.id,
+                    run.kbId,
+                    run.question,
+                    run.state,
+                    run.plan == null ? List.of() : new ArrayList<>(run.plan),
+                    current == null ? null : current.id() + " " + current.goal(),
+                    new ArrayList<>(run.pendingApprovals),
+                    run.toolExecutions.values().stream()
+                            .filter(e -> e.sideEffect() && !e.completed()).toList(),
+                    run.answer,
+                    run.error,
+                    run.modelCalls,
+                    run.toolCalls,
+                    run.tokensEstimated,
+                    run.elapsedMs(),
+                    run.messages.size(),
+                    run.startedAtMs,
+                    run.finishedAtMs,
+                    new BudgetView(settings.maxModelCalls(), settings.maxToolCalls(),
+                            settings.maxTokens(), settings.deadlineMs()));
+        }
     }
 }
