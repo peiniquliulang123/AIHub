@@ -1,202 +1,214 @@
 # AIHub 项目讲解与面试逐字稿
 
-> 适用方向：Agent 应用开发为主，Java 后端为基础。
-> 编写日期：2026-11-28；源码基线：5ce0a23。
-> 使用方式：先练第 2 节开场，再练第 4—7 节四个 STAR，最后由同伴按追问链模拟面试。引用的“当前实现”以源码为准；“后续方案”均未在本次文档工作中实现。
+> 更新日期：2026-11-29；业务源码基线：6bb7f7c（W9 Runtime + M1 可靠性首批）。
+> 适用方向：高性能后端、Agent 工程。两版简历共用项目事实，按不同主线组织讲述。
+> 验证依据：此前 M1 实现后的 mvn verify 共 119 项通过，另有加强断言后的定向回归；本次只更新文档，复用已有结果，不声称重新执行测试。
 
 ## 阅读导航
 
-1. [简历精简稿与关键词](#resume)
-2. [项目开场逐字稿](#opening)
-3. [架构、完整请求路径与代码导航](#architecture)
-4. [Agent 多轮工具调用一致性](#agent)
-5. [工作流并发调度与超时隔离](#workflow)
-6. [检索评测可信性](#retrieval)
-7. [缓存复用正确性](#cache)
-8. [模型网关与 Java 后端追问](#gateway)
+1. [两版简历与逐条讲解索引](#resume)
+2. [两种岗位的开场逐字稿](#opening)
+3. [架构、请求路径与代码导航](#architecture)
+4. [工具消息与 W7 兼容入口](#agent)
+5. [并发调度与超时隔离：后端版第 1 条](#workflow)
+6. [检索评测：Agent 版第 4 条](#retrieval)
+7. [缓存与调用开销：后端版第 3 条](#cache)
+8. [流式代理与流量治理：后端版第 4 条](#gateway)
 9. [综合追问与架构取舍](#cross)
-10. [连续模拟面试与现场演示](#mock)
-11. [验证证据、已知限制与阅读顺序](#evidence)
+10. [两条连续模拟面试路线](#mock)
+11. [测试证据、边界与练习顺序](#evidence)
 12. [参考资料](#references)
+13. [Runtime 与 M1 共同主线](#runtime)：[执行控制](#runtime-control) · [工具协议](#runtime-tools) · [写入可靠性](#runtime-reliability)
 
 ### 先统一讲述口径
 
-这是一份个人开源技术项目讲稿。第一人称回答用于说明当前方案和技术取舍；实际面试时，应按自己真实做过、理解过的工作表述贡献，避免把参考回答背成一段不存在的生产事故经历。
+这是一份个人开源项目讲稿。第一人称用于说明方案与取舍，应按自己真实完成和理解的工作表述贡献。测试里的故障注入不能改写成生产事故，模拟模型响应也不能改写成真实模型成功率。
 
-| 可以据源码说明 | 需要同时说明的边界 |
+| 已实现且可据源码讲解 | 对应边界 |
 |---|---|
-| Function Calling 循环、工具失败回填、完整轮次记忆、MCP HTTP 调用 | 真实模型的任务成功率尚未形成公开基线；当前没有多 Agent 协作、长期记忆或 Token 硬预算 |
-| DAG 前沿调度、条件分支、有限重试、超时和恢复 | 当前是批次前沿推进；运行记录在内存，恢复仅限本进程 |
-| 向量 + BM25 + RRF + Rerank、引用和四模式评测 | 向量为暴力扫描，Lucene 使用内存目录；真实质量表仍待补齐 |
-| 精确/语义缓存、TTL、LRU、资料 revision 隔离 | 相似阈值与数字保护属于启发式；未建立强一致读取快照 |
-| 网关限流、重试分支、供应商熔断器与备用路由 | 有待补齐的故障治理缺陷见第 8、11 节；没有生产高并发吞吐证明 |
-| 92 项单元与 HTTP 集成测试通过 | 本次沿用本轮此前 mvn verify 的结果；模型由本地协议桩替代，不是质量或压测结论 |
+| W9 Runtime：运行状态机、显式计划、四维估算预算、审批、并行工具、文件检查点、事件重放 | 计划是软提示；预算在执行边界检查，非严格费用硬上限；无跨实例接管 |
+| M1 首批：稳定幂等键、调用前意图、确认结果、NEEDS_RECONCILE、只读及人工核实 | 意图仍随文件快照保存，非独立 WAL；内置工单幂等凭证在内存；无跨系统 exactly-once |
+| W7 兼容入口：Function Calling、完整用户轮次裁剪、MCP HTTP | 十四条软窗口只属于 ConversationStore；Runtime 没有复用这套裁剪，也没有摘要与长期记忆 |
+| W6 工作流：DAG 前沿调度、分支、重试、超时、进程内恢复 | 批次屏障推进；运行记录在内存；与 Runtime 文件恢复不同 |
+| RAG：向量 / BM25 / RRF / Rerank、引用与四模式评测 | 内存暴力向量扫描；已有真实小样本流程结果，但尚无有区分度的质量收益证据 |
+| 缓存：精确优先、语义匹配、TTL / LRU、revision 隔离 | 数字保护为启发式，版本检查非事务快照，尚无真实误命中率或性能收益数据 |
+| 网关：SSE、路由、令牌桶、异步用量记录及治理分支 | G1—G5 缺口仍见第 8.5 节；没有代表性高并发吞吐结论 |
+| 119 项单元、HTTP / MockMvc 接口测试通过 | 本地协议桩和脚本模型用于验证机制，不替代真实 Agent 任务评测 |
 
-仓库现有样例仍包含运维资料和静态巡检工具，它们是演示输入，不是实习或企业落地经历。电商售后只是讨论过的选题，尚未实现。本讲稿以通用技术平台为定位，不把这些样例扩写为真实业务。
+仓库中的运维资料、静态巡检和内存工单是演示输入与写工具落点，不是实习或企业部署经历。电商售后只是讨论过的选题，未实现。项目对外定位为通用 Java AI 应用平台与 Agent 运行时。
 
 <a id="resume"></a>
-## 1. 简历精简稿与关键词
+## 1. 两版简历与逐条讲解索引
 
-### 1.1 推荐投递版本（疑难问题导向，约 14 行）
+### 1.1 投递正文与讲稿分开维护
 
-**AIHub｜个人开源 · Java AI Agent 应用平台** ｜ 2026.11 – 至今
-github.com/peiniquliulang123/AIHub
-**技术栈：** Java 17、Spring Boot 3、Function Calling / MCP（JSON-RPC 2.0）、RAG、Lucene、Docker Compose。
+- [高性能后端版简历](AIHub-简历-高性能后端版.md)：按并发调度、写入恢复、缓存、流式代理的顺序。
+- [Agent 工程版简历](AIHub-简历-Agent工程版.md)：按运行控制、工具协议、审批恢复、检索评测的顺序。
 
-**项目介绍：** 面向企业知识库的轻量 AI 应用平台：统一模型网关、RAG 问答、DAG 工作流与工具调用 Agent。
+两份简历各四条 STAR，使用同一个项目名称与仓库。正文以这两个文件为准，本讲稿负责展开技术细节与追问，避免再维护第三份内容不同的“推荐简历”。技术栈与关键词要针对实际 JD 调整，有源码依据才保留。[Harvard 简历写作建议](https://careerservices.fas.harvard.edu/resources/create-a-strong-resume/)
 
-**▍Agent 工程化**
+### 1.2 八条简历描述分别怎样讲
 
-- **多轮工具调用协议一致性：** 按消息条数裁剪历史会切出「孤儿 tool 消息」，tool_call_id 失配直接导致上游 400——改为按用户轮次边界裁剪 + system 常驻，工具失败以结果回填让模型自纠错而非抛异常，轮次上限时去掉 tools 强制收尾防死循环烧 token；HTTP 集成测试断言调用与结果严格成对、异常中断后会话可继续。
-- **MCP 外部工具接入：** 实现 JSON-RPC 2.0 的 MCP Server/Client 双端（initialize → tools/list → tools/call），工具的 JSON Schema 直接映射为 Function Calling 定义，MCP 独立凭证与主服务隔离；真实 Agent trace 可看到工具选择、参数与单次耗时。
-- **记忆窗口的软硬边界：** 窗口裁剪要同时满足「协议完整」与「成本可控」，按条数与按 token 裁剪失效模式不同——采用 system 常驻 + 轮次边界 + 最近 N 条，并明确未做 token 级预算与摘要压缩。
+| 编号与简历条目 | S / T：遇到的问题与需要保证的行为 | A：关键机制 | R：证据与讲稿入口 |
+|---|---|---|---|
+| B1 并发调度与超时隔离 | 协调任务等待同池子任务；取消后任务仍可能返回 | 协调 / worker 分池、deadline、completedAt、集中提交 | WorkflowEngineTest 的饥饿、迟到输出、恢复用例；[第 5 节](#workflow) |
+| B2 检查点与写入恢复 | 写入已生效、结果快照尚未提交；无法判断能否重放 | SHA-256 幂等键、INTENT / RESULT、只读核实、人工补录 | 重新读盘的故障窗口测试与 HTTP 核实；[第 13.4 节](#runtime-reliability) |
+| B3 缓存复用正确性 | 重复调用与资料更新、相似问题错用、半句缓存相互冲突 | 精确优先、Scope、TTL / LRU、数字锚点、完整流回填 | 调用次数、版本变化、流中断的回归；[第 7 节](#cache) |
+| B4 流式代理与流量治理 | 不同模型接入、长连接转发和写盘耦合 | Spring MVC / SseEmitter、HttpClient、按键分桶、后台 JSONL | 内存桶测试、已有链路验收；不推导 QPS；[第 8 节](#gateway) |
+| A1 状态机与执行预算 | 方法循环没有持久状态，任务无法中途观察、审批和恢复 | AgentRun、软计划、四维检查、检查点、SSE、无工具收尾 | W9 状态机 / 预算 / 文件恢复测试；[第 13.2 节](#runtime-control) |
+| A2 工具协议与并行执行 | 多工具完成乱序、失败反馈或半批结果破坏关联 | assistant 原样保存、MCP 适配、并行计算、原序回填 | 并行与配对测试、MCP HTTP 接口测试；[第 13.3 节](#runtime-tools)，W7 原理补充见[第 4 节](#agent) |
+| A3 审批与未知结果恢复 | 写工具不能自行授权，未知效果不能当成确定失败再试 | 注册表审批、意图先保存、未知屏障、reconcile | M1 新增 27 项，包括部分审批和取消核实；[第 13.4 节](#runtime-reliability) |
+| A4 检索与评测可信性 | 精排可能回退；引用数量、排名评价和答案来源容易混淆 | 四模式、查询向量复用、双窗口、实际生效统计 | Eval / Retrieval 回归及真实小样本复验；[第 6 节](#retrieval) |
 
-**▍高性能后端**
+### 1.3 关键词与证据
 
-- **线程池饥饿与超时迟到结果：** DAG 调度最初用同池 `invokeAll` 等待自身子任务，协调线程与节点线程互等造成饥饿；改为协调/执行分池，节点只返回结果、由协调线程校验截止时间（含排队时间）后集中提交状态，超时取消后的迟到结果不得写状态；断点恢复仅复用 SUCCEEDED 节点。并发/超时/恢复回归 12 项通过。
-- **限流熔断的边界语义：** 令牌桶按 `apiKey+model` 分桶（容量与速率解耦、允许分钟级突发），Redis Lua 保证 refill+扣减原子、Redis 故障 fail-open；Resilience4j 供应商级熔断，降级链只能在**首字节之前**切换（SSE 一旦转发 chunk 就无法中途换上游），429/5xx 指数退避并尊重 Retry-After。
-- **检索评测的可信度：** 自造评测最容易「用同一份数据自我验证」——四模式共用同一组用例与同一份 Query 向量、LLM 合成 QA 时记录 golden chunk、排名窗口 MRR@10 与回答引用条数解耦、披露精排实际生效次数；真实模型 10 条用例 Recall@5=1.0、MRR@10=0.95，并发现四模式指标无差异 → 判定评测集难度不足并给出扩充方案。
-
-**▍Agent Runtime（W9，与 RAG 无关的工程部分）**
-
-- **可恢复的任务执行：** 把「一次 Agent 任务」从方法内 `for` 循环做成持久化运行对象——状态机（QUEUED/PLANNING/ACTING/WAITING_APPROVAL/INTERRUPTED/终态）+ 每步落盘检查点，进程重启后 **resume 从断点继续而不是重跑**；四维预算（模型调用/工具调用/token 估算/墙钟）耗尽时**去掉 tools 强制收尾**并记 `EXPIRED`（与 `FAILED` 区分）；写工具整批挂起等**人工审批**，批准/拒绝都以工具结果回填、审批完按**原调用顺序**回填保证 `tool_call_id` 配对；一轮多工具并行执行但消息按调用序入栈。运行时 21 项 + HTTP 端到端 2 项回归。
-
-**验证：** 92 项单元 + HTTP 集成测试全绿（含本地模型协议桩）、真实模型端到端冒烟通过、Docker Compose 双服务、同源管理台 6 视图。
-
-版面更紧时压成 5 条（Agent 协议一致性 / MCP / DAG 调度 / 限流熔断 / 评测可信度），或把「缓存 anchor 校验」替换「MCP」条以适配后端岗。各条目的完整 STAR 拆解与源码测试映射见第 4-7 节；本文档只承诺已实现、可验证的内容。
-
-### 1.2 关键词如何安排
-
-关键词应来自目标 JD，并且有代码支撑。统一使用可检索的正式名称，中文与英文在首次出现时并列即可。岗位筛选机制并不统一，命中词语不保证通过；有针对性地使用 JD 术语是提高材料匹配度的方法。[Harvard 简历写作建议](https://careerservices.fas.harvard.edu/resources/create-a-strong-resume/)
-
-| 关键词层次 | 可用词 | 放置位置与证明 |
+| 方向 | 可使用的关键词 | 实现依据 |
 |---|---|---|
-| Agent 核心 | AI Agent、LLM、Function Calling、Tool Calling、MCP、JSON-RPC 2.0、上下文管理 | 标题、技术栈和第一条；AgentService、ConversationStore、McpClient |
-| 检索与评测 | RAG、Embedding、向量检索、Hybrid Search、BM25、RRF、Rerank、Recall@5、MRR@10、消融实验 | 第三条；RagChatService、RrfMerger、EvalService、EvalMetrics |
-| Java 并发 | JUC、ExecutorService、Future、ConcurrentHashMap、线程池、超时控制、DAG | 第二条；WorkflowEngine、WorkflowRun |
-| 缓存与协议 | Semantic Cache、TTL、LRU、SSE、HTTP、OpenAI 兼容接口 | 第四条与项目描述；InMemorySemanticCache、各 Controller 和 GatewayChatClient |
-| 测试与交付 | JUnit 5、Mockito、HTTP 集成测试、Maven、Docker Compose、GitHub Actions | 技能栏或验证行；测试代码、pom.xml、compose.yaml、CI |
-| 网关扩展 | Resilience4j、令牌桶、指数退避、熔断降级、异步计量 | Java 后端 JD 较重时，可用一条替换缓存描述；第 8 节有实现及限制 |
+| Java 并发 | JUC、ExecutorService、Future、ConcurrentHashMap、DAG、超时隔离 | WorkflowEngine、AgentRuntime；不能扩大成无界并发能力 |
+| 可靠性 | 状态机、Checkpoint、幂等、INTENT / RESULT、Reconciliation、故障注入 | AgentRun、FileRunStore、ToolExecution、ToolContext、RuntimeIdempotencyTest |
+| Agent | LLM、Function Calling / Tool Calling、MCP、JSON-RPC 2.0、人工审批、并行工具 | AgentRuntime、ToolRegistry、McpToolSource；MCP 为当前自托管子集 |
+| 检索与评测 | RAG、Embedding、Hybrid Search、BM25、RRF、Rerank、Recall@5、MRR@10、消融 | RagChatService、Lucene、EvalService；当前 Recall 是 any-hit 口径 |
+| 缓存与网关 | Semantic Cache、TTL、LRU、SSE、OpenAI 兼容协议、令牌桶、异步记录 | InMemorySemanticCache、OpenAiProxyService、JsonlUsageRecorder |
+| 工程交付 | JUnit 5、Mockito、HTTP / MockMvc 集成测试、Maven、Docker Compose、GitHub Actions | 对应测试、POM、Compose、CI 配置 |
 
-Redis Lua / Lettuce 已有可选限流实现，但默认部署和既有测试不证明多实例 Redis 配额已经验收。可以在深入讨论时说明“已实现可选适配，待部署验证”，主技术栈先保留已经走通的路径。
+Redis Lua / Lettuce 已有可选限流实现，但默认部署和既有测试没有验证多实例共享配额。MySQL、Kafka、Milvus、Elasticsearch、ClickHouse、Kubernetes、Spring AI、LangGraph、虚拟线程、多 Agent、跨实例接管目前不作为已落地技术栈。Lucene 不等于已经接入 Elasticsearch，CI 用 JDK 21 也不代表执行器用了虚拟线程。
 
-MySQL、Kafka、Milvus、Elasticsearch、ClickHouse、Kubernetes、Spring AI、LangGraph、虚拟线程、多 Agent、分布式持久化恢复目前不能作为本项目已落地能力填写。CI 使用 JDK 21，不代表 SSE 已改为虚拟线程。Lucene 也不等同于已经接入 Elasticsearch。
-
-### 1.3 后端岗位的可选替换句
-
-如果 JD 更强调 Java 网关，将第四条替换为：
-
-> **模型调用治理：** 基于 Spring MVC / SseEmitter 与 JDK HttpClient 实现 OpenAI 兼容聊天代理，接入 apiKey + model 令牌桶、供应商级 Resilience4j 熔断器和备用模型路由，将重试与切换限定在下游内容输出前，并异步记录调用用量。
-
-这是实现范围描述，不附带“全部 HTTP 错误均计入熔断”“高并发已验证”等承诺。对应追问要能解释第 8.5 节的现存缺口。
+“高性能后端”是投递方向。现阶段用并发机制、调用开销和正确性证据说明能力，真实 QPS、P95 与资源收益需要代表性压测后才能填写。两版都不使用未测的提升百分比。
 
 <a id="opening"></a>
-## 2. 项目开场逐字稿
+## 2. 两种岗位的开场逐字稿
 
-### 2.1 约 30 秒：先让面试官知道项目是什么
+### 2.1 后端版：约 30 秒
 
-> 我做的项目叫 AIHub，是一个基于 Java 的轻量 AI Agent 应用平台。它把模型调用、知识检索、工具执行和工作流编排串起来。我主要研究三个工程问题：多轮工具调用怎样保持上下文完整，并发执行怎样处理超时和恢复，以及检索方案怎样被可信地评估。目前有完整的本地部署和 92 项自动化测试，真实模型质量和大规模性能数据还在补充。
+> AIHub 是我做的 Java AI 应用平台。后端侧我重点处理四个问题：协调与节点共池的线程饥饿、超时任务迟到结果、写入成功但检查点丢失，以及重复问答的模型调用开销。我实现了分池调度、集中提交、文件检查点与未知写入核实、精确优先缓存，还有 SSE 聊天代理。当前 119 项机制与接口测试通过，性能收益还需要单独压测。
 
-### 2.2 约 2 分钟：引导面试官进入你的主线
+### 2.2 后端版：约 2 分钟
 
-> 我选择做 AIHub，是因为接入模型以后，还有一组需要后端解决的问题。比如模型可以返回工具调用，但应用必须正确执行工具、把结果按调用 ID 回填，并在历史记录过长时保持协议完整。工具失败和轮次耗尽，也需要明确的处理方式。
+> 这个项目服务于知识检索和 Agent 任务，但我在后端版里重点讲执行系统。
 >
-> 我用熟悉的 Java 和 Spring Boot 实现这个平台。整体是两个服务：gateway 负责聊天模型的统一协议与调用治理，rag 服务负责知识库、Agent、工作流、评测和管理台。Embedding 和精排当前直连模型服务，不经过聊天网关。
+> 第一个难题是工作流的线程饥饿。协调任务提交子任务以后还要等待，如果共用固定池，协调线程占满资源后，子任务就无法执行。我拆分协调与 worker 线程池，按 DAG 就绪前沿推进，并把结果提交留在协调线程。超时除了 Future.get 的等待期限，还检查计算实际完成时间，避免一个晚等待、早已超时的 Future 被误判成功。
 >
-> 我最想展开的是四个点。第一是 Agent 调用一致性：保留完整用户轮次，避免裁剪出孤立的工具结果，并将工具错误回填给模型。第二是工作流调度：协调线程与节点线程分池，节点只返回结果，由协调线程检查截止时间后提交状态。第三是检索评测：让四个模式使用同一组用例，区分回答引用和排名窗口，并记录精排是否真的生效。第四是缓存：精确命中先于向量化，按资料版本隔离，只有完整流才缓存。
+> 第二个是恢复。只有快照还不够，因为工具可能已经写入业务记录，但结果没保存。我给调用生成稳定幂等键，调用前先保存意图；重启后存在意图但没有结果，就暂停核实，只查询业务凭证，不默认再次写入。查不到时由人工确认，并保留明确状态和事件。
 >
-> 当前结果主要由单元和本地 HTTP 集成测试支撑，包括并发饥饿、超时迟到结果、记忆裁剪和中断流等场景。我还没有用这些测试推导真实模型成功率或生产吞吐。面试时我可以从 Agent 执行循环或工作流并发问题展开。
+> 第三个是调用开销。缓存先做归一化精确匹配，命中后跳过向量化和生成；语义缓存按资料版本与模型隔离，配合 TTL / LRU 和完整流回填，减少错误复用。
+>
+> 网关使用 Spring MVC 的 SseEmitter 和 JDK HttpClient，提供统一协议、令牌桶和后台用量记录。当前结果来自针对这些故障模式的测试，没有把简单并发用例说成生产吞吐。我最有把握展开的是超时结果提交和写入未知窗口。
 
-### 2.3 约 5 分钟：完整技术介绍
+### 2.3 Agent 版：约 30 秒
 
-> 这个项目的目标，是提供一个能够运行、能够看见执行过程、也能够比较检索方案的 Java AI 应用实现。目标使用者可以是希望搭建和理解 Agent 应用的 Java 开发者。知识库样例用于验证技术链路，我没有把它表述成企业部署或实习成果。
->
-> 请求入口在 rag 服务。文档上传后，会依次经过 Tika 解析、结构化切片、批量向量化、向量写入和 Lucene 索引。当前切片按字符控制长度，保留 Markdown 标题路径；它还不是基于 tokenizer 的严格 Token 切分，也没有完善的 PDF 页码或父子块回填。
->
-> 问答阶段有向量和 BM25 两条召回路径。BM25 适合精确词，向量用于语义表达。两路分数量纲不同，我用 RRF 按排名融合，再按配置调用 Rerank。精排不可用时回到融合结果。回答带来源片段，但引用存在不等于内容一定得到证据支持，所以后续还需要评估引用正确性。
->
-> Agent 在检索之外增加了工具选择能力。我把工具 schema 交给模型，解析返回的 tool_calls，执行工具，再以对应的 tool_call_id 回填。MCP 客户端负责发现和调用知识检索工具；本地统计工具直接在应用内执行。工具失败作为结果进入下一轮，轮次上限触发后去掉 tools 请求收尾。它是有边界的工具调用循环，没有实现多 Agent 或长期自主任务。
->
-> 我特别关注上下文裁剪。一个用户问题可能触发多次工具调用，如果按消息条数机械截断，就可能只留下工具结果。我改为从用户轮次边界裁剪，并保留 system 消息。这里的窗口是软消息限制，没有解决 Token 超长和同会话并发覆盖，都是可以继续演进的点。
->
-> 对步骤已确定的任务，平台提供 DSL 工作流。它先做节点、边、变量引用和无环校验，然后按就绪前沿并发执行。协调和执行分池，避免协调线程等待同池子任务造成饥饿。工作线程的返回值经过协调线程确认后才写回状态，截止时间包括排队时间。恢复保留成功节点，其余重新计算，因此副作用仍需要各节点自己的业务幂等。
->
-> 我还为 RAG 建立四模式消融，分别比较完整检索、关闭精排、仅向量和仅 BM25。为了保证指标口径，评测排名至少保留前十，引用默认最多四条；答案生成复用已经评分的检索结果，绕过答案缓存，同时披露精排生效次数。当前所谓 Recall@5 实际是命中任意有效来源的二值指标，多来源时需要特别说明口径。
->
-> 缓存方面，我先查归一化精确命中，再做向量相似判断。缓存作用域包含知识库、revision 和生成模型，存储用 TTL 与 LRU 控制。文档变化推进版本；流式输出必须完整结束才回填。不过版本读取和命中不是事务快照，所以还不能声称强一致。
->
-> 目前两个服务支持 Compose 启动和健康检查，有同源静态管理台。业务数据大部分在内存，网关用量写 JSONL。已经通过的 92 项测试证明机制与接口在这些用例下工作；真实模型评测、持久化恢复和代表性压测是下一步需要补齐的证据。
+> AIHub 是一个 Java Agent 应用平台与运行时。我把任务从同步工具循环建模为可查询、可审批、可恢复的运行对象，实现软计划、四维估算预算和事件重放；多工具并行但按原序回填。写调用先记录意图，结果未知就暂停核实。RAG 提供带引用的检索工具和四模式评测。当前 119 项测试验证机制，真实 Agent 任务成功率还没有基线。
 
-### 2.4 为什么做、自研价值与贡献怎么回答
+### 2.4 Agent 版：约 2 分钟
 
-**面试官：为什么要做这个项目？**
+> 我希望研究的，是模型提出工具调用以后，应用怎样可靠地完成任务。模型负责选择工具和参数，执行器负责协议、授权、预算与状态，不能让模型自己决定是否获得写权限。
+>
+> 我最初有同步 Function Calling 入口，能演示工具发现和消息配对。后续把长期执行状态放进 AgentRun，通过规划、执行、等待审批、中断和终态驱动。计划是给模型的软提示，没有被当成 DAG 强制调度。四维预算检查模型次数、工具次数、估算 Token 和总时长，耗尽后去掉工具定义进行收尾。
+>
+> 工具通过统一接口接入，本地工具与 MCP 来源可以合并。一轮内可以并行执行，但结果按模型原调用顺序回填，保持调用 ID 配对；需要审批时先整批挂起，未完成批次不能交给下一次模型请求。
+>
+> 我重点补了写入可靠性。稳定键由执行器生成，业务工具按键去重；意图必须先保存，结果未确认时进入 NEEDS_RECONCILE。恢复只查询或记录人工核查结果，不把未知写入当成失败重做。部分审批、策略变严和取消后核实都有测试。
+>
+> 检索方面，我使用向量与 BM25、RRF 和精排，并关注四模式实验与实际执行路径对应。整体有 119 项自动化测试，其中 M1 新增 27 项。它们说明机制符合断言；真实模型如何选工具，还要另建任务评测。
 
-> 我想研究模型接入之后、应用运行之前这段工程链路。工具消息要满足协议，超时不能随意污染状态，评测需要和真实执行路径对应。我把这些问题放在一个项目里，方便跑端到端验证和解释设计取舍，也能发挥我已有的 Java 后端基础。
+### 2.5 约 5 分钟：两版共同的完整讲述
 
-**追问：为什么不直接使用成熟平台或框架？**
+> AIHub 的定位是面向 Java 开发者的轻量 AI 应用平台。整体有两个服务：gateway 负责聊天模型的协议接入和治理，rag 服务承载知识库、Agent Runtime、工作流、评测与管理台。Embedding 和 Rerank 当前直连模型服务，不经过聊天网关。
+>
+> 我先把资料接入做成异步链路：Tika 解析、按字符切片、保留 Markdown 标题路径、批量向量化，再顺序写向量与 Lucene。当前是内存索引，没有跨存储的原子发布，也不是严格 Token 切片。
+>
+> 检索有向量和 BM25 两路。我用 RRF 按名次融合，减少分数量纲问题，再尝试精排；精排失败会回到融合排序。回答携带来源，但来源存在不能直接证明回答中的每个断言都被支持，所以检索、生成和引用质量需要分别验证。
+>
+> Agent 的主线现在是 Runtime：提交返回运行 ID，用户通过状态和事件观察过程。规划先生成结构化步骤，之后每轮由模型选择工具，步骤只提供提示与进度展示。四维预算是边界检查和估算，不是严格账单上限，长时间调用也不会被它立即打断。
+>
+> 工具适配层把 Function Calling 定义映射到本地或 MCP 工具。并行线程只执行调用，由驱动线程保存结果和提交消息，按原调用顺序回填。存在审批要求时，先整批挂起；逐个批准的工具可以先执行，但消息仍要等整批结果完整才提交。后续拒绝不回滚已批准的副作用。
+>
+> 持久化采用每个运行一份 JSON 快照。M1 解决的关键问题是“业务写入与结果保存不能成为同一事务”。我在工具调用前保存意图和稳定幂等键，业务工具负责按键去重；若重启后只看到意图，就不能猜测是否执行成功。执行器只查凭证，查不到就等人工核实。已取消的运行也可以补录外部事实，但保持取消终态，不重新执行。
+>
+> 工作流是另一条控制路径，执行显式 DSL，支持判环、变量检查、并行、条件和重试。协调与计算分池解决等待资源循环；deadline 包含 worker 排队，并检查 completedAt 后才提交结果。工作流恢复仍只在内存中，不能与 Runtime 文件恢复混为一谈。
+>
+> 为比较检索方案，我保留四模式消融，区分评测前十名和生成引用条数，复用已经评分的检索结果生成答案，并披露精排生效情况。已有真实小样本四模式结果相同，说明目前没有足够证据宣称混合或精排带来质量提升。
+>
+> 缓存精确命中先于向量化，语义匹配按知识库、资料版本和生成模型隔离；TTL、LRU、数字锚点和完整流回填分别约束不同风险。版本读取不是事务快照，仍可能发生并发变更；真实误命中与延迟收益也要单独测。
+>
+> 当前 119 项测试覆盖执行协议、并发和崩溃窗口等机制，Docker Compose 可运行两个服务。Runtime 快照可在数据目录保留时跨进程恢复，但知识库与工单业务记录仍在内存，也没有多实例租约。我会根据岗位，优先展开并发调度，或者审批与未知结果恢复。
 
-> 实际业务交付时，我会先比较成熟平台的能力和维护成本。这个个人项目的自研范围集中在执行循环、调度和评测，目标是理解关键机制。我复用了 Spring Boot、JDK HttpClient、Tika、Lucene、Resilience4j 和模型 API，没有从零重写 HTTP、搜索引擎或大模型。如果引入框架能减少协议维护成本，我会让它承担协议层，保留有价值的业务与评测边界。
+### 2.6 为什么做、自研价值与贡献
+
+**面试官：为什么做这个项目？**
+
+> 我想把模型接入后应用仍要解决的问题研究清楚：工具结果如何关联，超时输出何时可提交，写入未知时怎样恢复，实验到底评价了哪条路径。我用熟悉的 Java 实现这些机制，提供能够运行和复查的代码与测试。
+
+**追问：为什么不直接用成熟框架？**
+
+> 实际交付时，我会先比较框架的协议、恢复能力和维护成本。个人项目中，我聚焦自研运行控制、调度与评测，HTTP、解析、搜索和熔断使用现有库。引入官方 SDK 或成熟引擎后，已有任务和故障测试仍可用于验证替换是否保留语义，自研本身不证明方案效果更好。
 
 **追问：你最有把握的贡献是什么？**
 
-> 我会选择自己能画出调用链、解释代码、运行反例测试的两三个点，具体说明设计与验证。比如完整轮次裁剪为什么能维持工具配对，超时取消为什么仍需结果提交检查。涉及工具辅助开发时，我会如实说明使用方式，重点展示自己对需求、代码和验收的掌握。
-
-最后这段是回答方法，不替你预设实际贡献比例、开发时长或 GitHub 热度。
+> 我会选自己能够画出调用链、解释代码并复现反例的两三个问题。后端方向可以讲线程饥饿和迟到结果，Agent 方向可以讲未知写入和部分审批。使用过 AI 编码工具时如实说明，现场展示自己对代码和验收的掌握，不预设不存在的生产规模或开发时长。
 
 <a id="architecture"></a>
-## 3. 架构、完整请求路径与代码导航
+## 3. 架构、请求路径与代码导航
 
 ### 3.1 一张图讲清职责
 
 ~~~text
-同源静态管理台 / HTTP 客户端
-                |
-                v
+同源管理台 / HTTP 客户端
+          |
+          v
 aihub-rag（Spring MVC）
-  ├─ 知识库入库：Tika -> Chunker -> Embedding -> 向量 / Lucene
-  ├─ RAG：缓存 -> 混合召回 -> RRF -> Rerank -> 引用与生成
-  ├─ Agent：会话消息 -> 模型 -> 工具 -> 结果回填 -> 下一轮
-  │                    └─ MCP Client -> /mcp -> kb_search -> RAG检索
-  ├─ Workflow：DSL校验 -> 协调线程 -> 节点工作线程 -> 状态 / 事件
-  └─ Eval：评测集 -> 四模式检索 -> 指标 / 可选FULL答案裁判
-                |
-       聊天生成 / Function Calling
-                v
-aihub-gateway
-  鉴权 -> 路由 / 令牌桶 -> HTTP重试 / 备用链 -> SSE / JSON -> 用量记录
-                |
-                v
-       OpenAI兼容模型服务
-
-Embedding / Rerank 从 rag 直连模型服务。
-知识库、索引、会话、运行与事件多数在内存；用量记录写 JSONL。
+  ├─ 入库：Tika -> 切片 -> Embedding -> 内存向量 / Lucene
+  ├─ RAG：精确 / 语义缓存 -> 双路召回 -> RRF -> Rerank -> 引用 / 生成
+  ├─ Runtime：运行对象 -> 软计划 -> 模型选择工具
+  │    ├─ ToolRegistry -> 本地工具 / MCP 来源 -> 工具并行执行
+  │    ├─ 审批 -> 意图快照 -> 结果确认 -> 原序回填
+  │    ├─ UNKNOWN -> 只读核实 / 人工 reconcile -> 显式 resume
+  │    └─ FileRunStore：messages / plan / budget / intents / events
+  ├─ W7 兼容 Agent：同步循环 + ConversationStore 轮次裁剪
+  ├─ Workflow：DSL -> 协调池 -> 节点池 -> 状态 / 内存事件
+  └─ Eval：QA -> 四模式检索 -> 排序指标 / 可选 FULL 裁判
+          |
+     聊天生成 / Function Calling
+          v
+aihub-gateway：鉴权 -> 路由 / 令牌桶 -> SSE / JSON -> 后台用量记录
+          |
+          v
+    OpenAI 兼容模型服务
 ~~~
 
-### 3.2 为什么是两个服务
+### 3.2 谁拥有状态，谁决定下一步
 
-> 网关的职责是模型接入与治理，知识库服务承担应用能力。把它们分开，可以让聊天接口的协议与供应商配置集中维护。rag 内部仍按包组织，因为知识库、检索、评测和 Agent 数据交互较多，当前没有独立扩缩容的实测需求。以后是否拆入库 worker，应由上传规模、积压和故障影响决定。
-
-“两服务”不自动带来高可用。多个 rag 实例各有自己的内存数据，直接负载均衡会遇到会话、索引、缓存和运行状态不共享的问题。Redis 限流只能解决共享配额的一部分。
-
-### 3.3 请求路径对应源码
-
-| 从哪里讲 | 调用路径 | 最应关注的函数 |
+| 路径 | 控制者与状态 | 恢复和并发边界 |
 |---|---|---|
-| Agent 入口 | [AgentController](../../aihub-rag/src/main/java/com/aihub/rag/api/AgentController.java) → [AgentService](../../aihub-rag/src/main/java/com/aihub/rag/agent/AgentService.java) | chat、toolSchemas、executeTool |
-| 对话记忆 | [ConversationStore](../../aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java) | load、save、trim |
-| MCP 协议 | [McpClient](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpClient.java) → [McpServerController](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpServerController.java) | listTools、rpc、callTool、handle、toolsCall |
-| 入库 | [KbController](../../aihub-rag/src/main/java/com/aihub/rag/api/KbController.java) → [IngestionService](../../aihub-rag/src/main/java/com/aihub/rag/ingest/IngestionService.java) | submitText、submitFile、ingest |
-| RAG 与缓存 | [RagChatService](../../aihub-rag/src/main/java/com/aihub/rag/chat/RagChatService.java) → [InMemorySemanticCache](../../aihub-rag/src/main/java/com/aihub/rag/cache/InMemorySemanticCache.java) | prepare、retrieve、answer、streamAnswer、remember |
-| 检索组件 | [InMemoryVectorStore](../../aihub-rag/src/main/java/com/aihub/rag/search/InMemoryVectorStore.java)、[KeywordSearcher](../../aihub-rag/src/main/java/com/aihub/rag/search/KeywordSearcher.java)、[RrfMerger](../../aihub-rag/src/main/java/com/aihub/rag/search/RrfMerger.java) | search、replaceDoc、merge |
-| 工作流 | [DslParser](../../aihub-rag/src/main/java/com/aihub/rag/workflow/DslParser.java) → [WorkflowEngine](../../aihub-rag/src/main/java/com/aihub/rag/workflow/WorkflowEngine.java) → [WorkflowRun](../../aihub-rag/src/main/java/com/aihub/rag/workflow/WorkflowRun.java) | parse、validate、execute、complete、resume、eventsAfter |
-| 评测 | [EvalService](../../aihub-rag/src/main/java/com/aihub/rag/eval/EvalService.java)、[EvalMetrics](../../aihub-rag/src/main/java/com/aihub/rag/eval/EvalMetrics.java) | generateDataset、startRun、recallAtK、mrr |
-| 网关 | [ChatCompletionController](../../aihub-gateway/src/main/java/com/aihub/gateway/api/ChatCompletionController.java) → [OpenAiProxyService](../../aihub-gateway/src/main/java/com/aihub/gateway/service/OpenAiProxyService.java) | blockingChat、streamPipeline、pumpLines、resolveChain |
+| Runtime | AgentRuntime 驱动；模型选择工具；AgentRun + 文件快照拥有运行事实 | 单 run 锁串行驱动；文件目录保留时可重启恢复；未知写入先核实 |
+| Workflow | 用户提交图，WorkflowEngine 按依赖调度；WorkflowRun 拥有节点状态 | 协调 / worker 分池；内存运行与事件；仅进程内恢复 |
+| W7 Agent | AgentService 同步循环；ConversationStore 保存会话 | 软窗口裁剪；同会话 load-execute-save 未串行化；不持久化 |
+| 业务工单 | TicketStore 拥有记录和业务幂等映射 | 当前内存；与运行快照不是同一个事务，也不跟随快照自动恢复 |
 
-记代码时，应知道入口、核心循环、状态提交和测试位置。无需背全部字段或每个配置默认值；不能把类注释中的升级计划当成已实现接口。
+> 网关集中维护聊天协议和供应商配置；rag 内仍按能力分包。两个服务不自动构成高可用，多实例时还要处理索引、会话、运行认领和授权。新增恢复能力集中在 Runtime，没有在两个 Agent 入口重复实现。
+
+### 3.3 源码导航
+
+| 讲述入口 | 关键文件 | 要找的方法或字段 |
+|---|---|---|
+| Runtime 控制与 API | [AgentRuntime](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java)、[RuntimeController](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RuntimeController.java) | submit、planning、acting、approve、resume、reconcile、step |
+| 运行事实与检查点 | [AgentRun](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRun.java)、[FileRunStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/FileRunStore.java) | toolExecutions、pendingApprovals、pendingResults、save、findUnfinished |
+| 写调用与核实 | [ToolExecution](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolExecution.java)、[ToolContext](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolContext.java)、[TicketStore](../../aihub-rag/src/main/java/com/aihub/rag/runtime/tools/TicketStore.java) | INTENT / RESULT / UNKNOWN、forCall、create、findByIdempotencyKey |
+| 工具适配 | [ToolRegistry](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolRegistry.java)、[McpToolSource](../../aihub-rag/src/main/java/com/aihub/rag/runtime/tools/McpToolSource.java) | resolve、needsApproval、execute、recoverResult |
+| W7 对照入口 | [AgentService](../../aihub-rag/src/main/java/com/aihub/rag/agent/AgentService.java)、[ConversationStore](../../aihub-rag/src/main/java/com/aihub/rag/agent/ConversationStore.java) | chat、executeTool、load、save、trim |
+| MCP 子集 | [McpClient](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpClient.java)、[McpServerController](../../aihub-rag/src/main/java/com/aihub/rag/agent/McpServerController.java) | listTools、rpc、callTool、handle、toolsCall |
+| RAG / 缓存 | [RagChatService](../../aihub-rag/src/main/java/com/aihub/rag/chat/RagChatService.java)、[InMemorySemanticCache](../../aihub-rag/src/main/java/com/aihub/rag/cache/InMemorySemanticCache.java) | prepare、retrieve、answer、streamAnswer、remember |
+| 入库 / 检索 | [IngestionService](../../aihub-rag/src/main/java/com/aihub/rag/ingest/IngestionService.java)、[KeywordSearcher](../../aihub-rag/src/main/java/com/aihub/rag/search/KeywordSearcher.java)、[RrfMerger](../../aihub-rag/src/main/java/com/aihub/rag/search/RrfMerger.java) | ingest、replaceDoc、search、merge |
+| 工作流 | [DslParser](../../aihub-rag/src/main/java/com/aihub/rag/workflow/DslParser.java)、[WorkflowEngine](../../aihub-rag/src/main/java/com/aihub/rag/workflow/WorkflowEngine.java) | parse、validate、execute、submit、complete、resume |
+| 评测 | [EvalService](../../aihub-rag/src/main/java/com/aihub/rag/eval/EvalService.java)、[EvalMetrics](../../aihub-rag/src/main/java/com/aihub/rag/eval/EvalMetrics.java) | runEval、recallAtK、mrr、rerankAppliedCount |
+| 网关 | [OpenAiProxyService](../../aihub-gateway/src/main/java/com/aihub/gateway/service/OpenAiProxyService.java) | blockingChat、streamPipeline、pumpLines、resolveChain |
+
+先记入口、事实的所有者、状态提交位置和反例测试，再深入实现。类注释中的目标能力与当前测试能证明的结果应分开。
 
 
 <a id="agent"></a>
-## 4. 简历第一点：Agent 多轮工具调用一致性
+## 4. 工具消息与上下文协议：W7 兼容入口及 Runtime 对照
+
+本章代码与“当前”默认指 /v1/agent/chat 的 W7 同步入口。投 Agent 工程版时，先讲第 13 节 Runtime，再用本章解释通用的消息配对原理。十四条软窗口、每轮顺序执行和旧 listener 事件时点不能套到 Runtime：新入口有并行工具、文件检查点和四维估算预算，但尚未接入 ConversationStore 的裁剪。
 
 ### 4.1 STAR 拆解与讲述主线
 
@@ -423,7 +435,7 @@ Agent 的 `stream=true` 也有明确范围：模型每轮依然是 `stream=false
 
 
 <a id="workflow"></a>
-## 5. 简历第二点：并发调度与超时隔离
+## 5. 并发调度与超时隔离：后端版第 1 条
 
 ### 5.1 STAR 与可以证明的结果
 
@@ -660,7 +672,7 @@ deadline 在提交 worker 前建立，因此包含 worker 队列等待和节点�
 
 
 <a id="retrieval"></a>
-## 6. 简历第三点：检索评测可信性
+## 6. 检索评测可信性：Agent 版第 4 条
 
 ### 6.1 这一点在证明什么
 
@@ -788,6 +800,10 @@ for (EvalCase tc : dataset.cases()) {
 
 数据集从 READY 文档中至少 60 字的切片生成，每条保存来源 chunk/doc ID，默认归为 fact。实际有效用例数可能小于目标数。它容易偏向单片可回答、与原文措辞相近的问题，也不能穷尽等价来源。补齐真实评测时，应人工核对相关片段集合、增加无答案与跨片问题，将调参集与最终测试集分开，并固定语料和模型配置。当前评测在运行中没有冻结整个知识库快照，入库并发发生时也可能影响可比性。
 
+#### 已有真实小样本的观察
+
+[PROGRESS.md 的 Windows 主机复验记录](../PROGRESS.md)记载：3 份文档、12 个切片、10 条问题，四模式 Recall@5 均为 1.0、MRR@10 均为 0.95；FULL 精排生效 10/10、答案裁判分数 1.0。它说明真实链路跑通，但这批问题没有区分四种检索方案。本次文档更新没有重新调用模型，也没有独立复核原始 logs；不能把这组结果扩写成精排收益、泛化正确率或 Agent 任务成功率。
+
 ### 6.6 测试证据对照
 
 | 测试位置与方法 | 验证内容 | 不能推出的结论 |
@@ -877,7 +893,7 @@ for (EvalCase tc : dataset.cases()) {
 > 目前不能保证。READY 是最后一步的状态，但检索代码没有统一按 READY 过滤，而且元数据、向量、Lucene 是顺序发布。`replaceDocChunks` 内部也是多次 Map 操作，并非跨读者的原子快照。下一步可以按文档版本构建新数据，全部就绪后发布活动版本，再异步清理旧版；这是改进方案，尚未实现。
 
 <a id="cache"></a>
-## 7. 简历第四点：缓存复用正确性
+## 7. 缓存与调用开销：后端版第 3 条
 
 ### 7.1 STAR 与两分钟逐字稿
 
@@ -1050,7 +1066,7 @@ private void remember(Prepared prepared, String question, RagAnswer answer) {
 > 当前回答模型名在 Scope 内，换模型名会自然隔离；同名模型服务变更、prompt 或 embedding 版本变化则没有完整版本键。演示阶段应主动清理缓存。若要支持在线配置升级，应明确答案所依赖的配置版本，把必要版本加入 Scope，并验证兼容语义，而不是声称当前缓存能自动感知所有变化。
 
 <a id="gateway"></a>
-## 8. 模型网关与 Java 后端追问
+## 8. 流式代理与流量治理：后端版第 4 条
 
 网关用于支撑四条主线，也适合作为 Java 面试扩展。下面区分设计目标和当前实际行为，避免复述注释后经不起源码追问。
 
@@ -1178,7 +1194,7 @@ firstTokenMs 在第一条非 DONE 的 data 到达时记录，该条可能只是 
 
 **第一层：为什么有 RAG 还要工具？**
 
-> RAG 用于提供文档证据，工具还可以查询当前状态、统计记录或执行业务操作。Agent 可以根据用户问题决定先检索还是查询。当前项目主要是只读工具，没有实现电商退货、真实退款或外部工单写入。
+> RAG 用于提供文档证据，工具还可以查询当前状态、统计记录或执行业务操作。Agent 可以根据用户问题决定先检索还是查询。当前 Runtime 有内置 create_ticket 写工具，审批后写入内存 TicketStore，并带幂等与核实流程；尚未接入真实外部工单、退货或退款系统。W7 兼容入口仍主要是只读和演示工具。
 
 **第二层：有引用就能消除幻觉吗？**
 
@@ -1196,7 +1212,7 @@ firstTokenMs 在第一条非 DONE 的 data 到达时记录，该条可能只是 
 
 **第二层：统一加 synchronized 呢？**
 
-> 单进程锁可以保护一段明确的共享状态，但不能让远端模型和多个存储自动成为事务，长时间持锁还会阻塞其他请求。我会把锁用在短的状态操作上，远端调用在锁外执行，再用版本或状态检查提交。跨实例则需要共享状态和认领机制。
+> 单进程锁可以保护一段明确的共享状态，但不能让远端模型和多个存储自动成为事务，长时间持锁还会阻塞其他请求。这是优化方向。当前 Runtime 仍持有单 run 锁跨模型调用，取消依赖步骤边界；后续可收窄锁范围，远端调用在锁外，再用版本或状态检查提交。跨实例还需要共享状态和认领机制。
 
 ### 9.4 Spring、接口与扩展方式
 
@@ -1212,7 +1228,7 @@ firstTokenMs 在第一条非 DONE 的 data 到达时记录，该条可能只是 
 
 **第一层：首先要拆微服务吗？**
 
-> 先看实际瓶颈。当前明显缺的是持久化、资源有界和身份授权；拆服务不会自动解决这些问题。先保证重启后数据与任务有明确状态，再观察查询、入库和模型调用的负载，决定是否拆独立 worker。
+> 先看实际瓶颈。当前 Runtime 已有文件检查点和未知写入核实，但知识库仍在内存，业务工单幂等凭证也未持久化；资源有界与用户级授权仍需完善。先测这些边界，再观察查询、入库和模型调用的负载，决定是否拆独立 worker。
 
 **第二层：共享缓存会不会泄露数据？**
 
@@ -1240,127 +1256,184 @@ firstTokenMs 在第一条非 DONE 的 data 到达时记录，该条可能只是 
 
 **第二层：目前最值得改进的一点是什么？**
 
-> 对 Agent 岗位，我优先补真实任务评测与整体执行预算；对当前网关，则先处理已有错误分类、重试与流结束语义缺口。选择有明确问题和验收方法的工作，避免为了技术栈数量引入中间件。跨重启恢复需要单独设计和验证，不作为本轮文档已经完成的能力。
+> 对 Agent 岗位，我优先补真实任务评测，在现有四维估算预算上完善上下文压缩与严格准入；M1 的步骤级重试和补偿也尚未实现。单实例 Runtime 文件恢复已完成，多实例租约仍是后续工作。网关则先处理已有错误分类、重试与流结束缺口，每项都配明确验收条件。
 
 <a id="mock"></a>
-## 10. 连续模拟面试与现场演示
+## 10. 两条连续模拟面试路线与现场演示
 
-### 10.1 约 20 分钟模拟对话
+下面按两版简历各练一条连续路线。可以先独立口述，再由同伴只读问题追问；展开原理时跳到对应章节，不必把所有关键词塞进一次回答。
 
-下面是一条可连贯练习的路线。详细原理对应前面的追问链，回答时先说结论，再画图或展示测试。
+### 10.1 高性能后端路线：从调度追到状态提交
 
-**面试官：先介绍一下你最熟悉的项目。**
+**面试官：你这个 AI 项目和 Java 后端有什么关系？**
 
-> 我做的 AIHub 是一个 Java AI Agent 应用平台。我重点处理多轮工具调用一致性、工作流并发与超时、检索评测和缓存正确性。它有两个服务：聊天网关负责模型调用，rag 服务负责应用能力。已有 92 项机制与 HTTP 集成测试，我可以从工具执行或并发调度展开。
+> 业务入口是模型和知识检索，但我负责解释的核心是执行系统：任务怎么调度，超时以后谁还能提交结果，外部写入和本地快照不一致时怎么恢复，以及缓存什么时候可以复用。我选择 Java 是因为已有并发和服务端基础，能用故障测试把这些问题具体化。现有 119 项测试验证机制，还没有代表性压测支持生产 QPS 承诺。
 
-**面试官：你说“Agent”，模型究竟控制了什么？**
+**面试官：B1 所说的线程饥饿怎么出现？加大线程池不就好了？**
 
-> 模型选择下一轮工具及参数，执行器维护消息、执行工具和返回观察。代码限制可用工具和轮次。当前没有预先写死工具序列；工作流则按提交的图执行，两者各有独立入口。
+> 假设固定池所有线程都在跑协调任务，每个协调任务向同池提交节点，然后阻塞等待。子任务即使已入队也没有空闲线程。扩大线程池只是推迟触发点。我把协调和节点计算分池，按依赖已完成的前沿提交节点，让等待者与被等待者不争用同一组执行线程。当前前沿内部仍有批次屏障；一个节点结束不会立即调度它的子节点。
 
-**面试官：为什么按轮次裁剪？**
+**面试官：分池就能无限接任务吗？**
 
-> 一轮包含用户消息、assistant 工具调用和对应结果，机械截最后 N 条可能破坏关联。我保留 system，并从 user 边界裁剪。代价是窗口不是硬条数和硬 Token 上限；长工具结果仍需进一步预算。
+> 不能。它解决一种等待依赖，没有解决队列容量、准入与过载。固定线程池背后仍可能积压，下一步应先量测队列等待和内存，再加入有界队列、拒绝与用户级限额。当前简历只描述线程饥饿的机制修复，不描述高并发容量结论。
 
-**面试官：把窗口改成严格十四条会怎样？**
+**面试官：调用 Future.cancel(true)，为什么还要隔离迟到结果？**
 
-> 可能留下无法匹配原调用的 tool 消息。我会先展示 ConversationStoreTest 的配对断言，再说明为什么不能通过把工具结果改成普通 user 文本掩盖协议问题。
+> 中断是协作信号，节点可能忽略它，或者远端请求已经完成写入。引擎让 worker 返回结果，由协调线程检查 deadline 和 completedAt 后再提交，避免超时结果重新污染运行输出。完成时间也要检查，因为轮到等待某个 Future 时，它可能已经在期限后结束，直接 get 会立即返回，单看等待是否超时会误判。测试使用忽略中断的节点，等它真正返回后再检查没有输出回填。
 
-**面试官：工作流最难的部分是什么？**
+**面试官：节点直接修改 context 或写数据库怎么办？**
 
-> 我会选超时结果提交。取消 Future 不代表计算真的停止，因此我让 worker 返回计算结果，由协调线程在 deadline 检查后提交。测试用忽略中断的执行器，等它实际返回后仍检查输出没有回填。
+> 当前 NodeExecutor 仍拿到可变 context，所以集中提交保证的是引擎正常返回值路径，无法撤销插件直接修改或远端写入。开放插件前需要收紧输入为只读视图，外部副作用则需要业务幂等和恢复契约。这是 B1 和 B2 的分界，不能把取消 Future 解释成分布式回滚。
 
-**面试官：这能保证插件没有副作用？**
+**面试官：那 B2 为什么不能简单重试失败工具？**
 
-> 不能。当前执行器拿到可变 context，外部写入也无法回滚。我能说明的是引擎返回值提交路径的隔离。开放插件需要只读输入边界，写工具需要业务幂等。这是实现边界，不能用“集中提交”概括成所有操作都可撤销。
+> 写入可能成功，只是响应或本地结果保存失败。执行器先保存稳定调用身份、参数和 INTENT，再调用工具；写结果不能确认时进入 NEEDS_RECONCILE。恢复只读查询原业务结果，查不到仍保持未知，由人工核实。确认后补齐旧批次，再允许模型继续。已确认结果直接复用，可安全的读取才允许重放。
 
-**面试官：你怎么证明 Rerank 有用？**
+**面试官：你的幂等是不是只存了一个字符串？机器重启还有用吗？**
 
-> 目前实现了四模式对照和生效统计，但真实收益数据尚未补齐。我会在固定问题和标注下比较完整链路与关闭精排，并披露 FULL 是否发生回退；同时比较耗时和调用用量。不会预设精排一定胜出。
+> Runtime 把键和意图保存进文件，但去重还要业务系统配合。当前 TicketStore 在同一 JVM 内通过 ConcurrentHashMap.computeIfAbsent 按键去重、校验参数一致；它的凭证没有持久化，整个应用重启后无法凭空找回工单。所以当前保证未知写入不静默重放，不保证所有外部系统 exactly-once。若接数据库，业务效果、唯一键和结果需要在同一业务事务里提交。
 
-**面试官：Recall@5 到底怎么计算？**
+**面试官：B3 的缓存为什么比普通 Map 复杂？**
 
-> 当前每题检查前五是否命中任一 golden chunk，命中记一，是 any-hit 口径。单有效来源时可按命中率理解；多个相关片段时不是找回相关片段比例的标准集合 Recall。报告应明确这个定义。
+> 这里复用的是模型答案，问题相似但数字不同可能代表完全不同的需求，资料更新也会让旧答案失效。我先做归一化精确匹配，命中跳过向量化与生成；语义匹配再按知识库、revision 和生成模型隔离，配合 TTL / LRU、数字锚点和完整流回填。调用次数测试能证明跳过行为，中断测试能证明半句答案不入缓存；不能据此推导真实误命中率或延迟提升。
 
-**面试官：那么缓存能否掩盖真实效果？**
+**面试官：最后 B4，SseEmitter 是否意味着整个链路非阻塞、高吞吐？**
 
-> 可以，所以评测绕过答案缓存，生成使用本次评分的检索结果。线上式问答缓存另行验证精确命中、语义误命中和版本失效，不能把缓存命中率当答案正确率。
+> 不意味着。SseEmitter 把响应输出交给异步处理，但 JDK HttpClient 的当前等待和上游读取仍会占用线程。项目实现了统一模型接入、令牌桶与后台用量记录；队列边界和网关故障分类还有缺口。我会测并发连接、线程与队列、首个有效内容延迟和 P95 后再谈容量。目前 firstTokenMs 记录的是首个 data 事件，也要在报告中说明。
 
-**面试官：你最想承认的不足是什么？**
+### 10.2 Agent 工程路线：从模型循环追到未知写入
 
-> 当前业务存储在内存，同会话并发和资料索引发布没有完整事务语义，网关故障分类也有待修复。下一步优先用真实 Agent 任务集定位问题，再完善执行预算、持久化和资源准入。这样每次改动都有清楚的验收依据。
+**面试官：A1 的 Runtime 比普通 Function Calling 多在哪里？**
 
-### 10.2 三分钟演示脚本
+> Function Calling 解决模型怎么提出工具调用，Runtime 解决任务的生命周期。一次运行有 runId、消息、计划、预算、审批、事件和检查点，提交后可以查询与恢复。模型选择工具，执行器决定工具是否可用、是否有权限、当前能否推进。这个边界让状态不只留在同步方法栈里。
 
-| 时间参考 | 操作 | 口述要点 |
+**面试官：你的计划是 DAG 吗？模型不按计划做怎么办？**
+
+> 不是。Runtime 计划是结构化软提示，执行时注入当前步骤，按工具名更新进度；不强制依赖，也没有自动重规划或证据化完成判定。工作流是另一套用户提交 DSL 的 DAG 引擎。两者不能因为都叫“编排”就混在一起。
+
+**面试官：四维预算能保证绝不超额吗？上下文会自动压缩吗？**
+
+> 不能保证硬配额。模型次数、工具次数、字符估算 Token 和时长在执行边界检查，规划、批次与收尾也会消耗资源；长调用不能被边界检查立即打断。Runtime 当前保留完整消息，没有摘要或长期记忆。旧 W7 的十四条软窗口不适用于这里。预算耗尽会移除工具进行一次受控收尾，模型请求失败时也不保证一定生成答案。
+
+**面试官：A2 并行工具，结果乱序会不会传错？**
+
+> 每个调用必须有非空且历史唯一的 ID。worker 只返回结果，driver 保存结果，再按原始 assistant 的调用列表构造 tool_call_id 对应消息；整批完整以后才请求下一轮模型。固定原序便于检查与恢复，核心约束是关联完整。一批工具之间没有自动依赖分析，B 需要 A 的输出时应分轮调用或用显式工作流。
+
+**面试官：接入 MCP 就能获得标准授权、完整校验和幂等吗？**
+
+> 不能。当前是固定协议版本的自托管 JSON-RPC HTTP 工具子集，完成发现与调用适配，没有完成独立客户端的完整互操作验证。审批由本地注册表与配置判断；Schema 也没有完整通用校验。Runtime 生成幂等键，但 MCP 适配没有自动向任意远端转发，外部写工具仍需明确实现自己的可靠性契约。
+
+**面试官：A3 为什么一项写工具就要挂起整批？是不是全批准才执行？**
+
+> 初次把整批挂起，是为了在出现审批要求时先不执行任何项，保持批次入口清晰。后续批准一项会立即执行，结果暂存在 pendingResults；所有项处理完再回填整批。因此它不是业务事务，后面拒绝不能撤销之前批准的写入。部分审批重启测试验证未批准项仍需审批、已完成项复用、最终回填顺序不变。
+
+**面试官：进程退出时只有 INTENT，怎么确定工具没写过？**
+
+> 确定不了，这正是 UNKNOWN 的意义。业务工具提供 recoverResult，只查询原结果；空值表示无法确认，不表示没执行。无法核实时运行暂停，人工核查后提交 result，同结果重复提交幂等，冲突覆盖返回 409。所有未知确认后仍需显式 resume。即使运行已取消，也允许补充事实，但保持取消终态，不启动模型。
+
+**面试官：如果保存已经完成，只是 save 抛了异常呢？**
+
+> 保存异常不能等同于未提交。驱动把 CheckpointFailure 单独处理，停止推进，不再用 FAILED 覆盖可能已经提交的结果。重建 FileRunStore 后以磁盘实际快照为准：已有 RESULT 就复用，否则按意图核实。测试分别注入保存前失败和原子替换后异常，并重新读盘验证。
+
+**面试官：A4 怎么证明 Agent 回答得更好？四模式消融有结果吗？**
+
+> 四模式评价的是 RAG 检索路径，并非端到端 Agent 成功率。已有真实小样本是三份文档、十二个片段、十个问题，四模式 Recall@5 都为 1、MRR@10 都为 0.95，说明当前样本没有区分度，不能宣称混合或精排提升质量。FULL 的裁判答案正确率与其他模式 null 也不能横比。119 项机制测试与真实模型质量是两类证据，我会另建包含工具参数、完成证据、费用和失败类型的 Agent 任务集。
+
+### 10.3 两套三分钟演示
+
+| 路线与时间 | 展示内容 | 要说明的边界 |
 |---|---|---|
-| 0:00—0:30 | 展示两服务健康状态和管理台 | 说明两个进程职责、当前内存存储 |
-| 0:30—1:10 | 查看一个已 READY 的小知识库，提问并展开引用 | 说明混合检索、引用片段与完整原文的区别 |
-| 1:10—1:50 | 发起“检索资料并统计文档”的 Agent 请求，再追问 | 展示实际工具名、结果、耗时及 conversationId；明确事件流不是 Token 流 |
-| 1:50—2:25 | 展示工作流节点结果与重放事件 | 说明成功、跳过、失败和进程内恢复边界 |
-| 2:25—3:00 | 展示原始评测或机制测试结果 | 标明真实模型还是协议桩，展示失败用例的价值 |
+| 后端 0:00—0:30 | 两服务健康状态、职责与请求路径 | 双服务不代表高可用 |
+| 后端 0:30—1:25 | 工作流并行、迟到输出测试及关键源码 | 明确这是可控机制测试，展示 completedAt 与集中提交 |
+| 后端 1:25—2:10 | 缓存精确命中、资料版本变化和断流测试 | 观察外部调用计数，不把桩耗时当性能收益 |
+| 后端 2:10—3:00 | 写后保存失败的故障用例与重新读盘 | 展示意图、未知、核实与不重放 |
+| Agent 0:00—0:35 | 工具列表、提交 run 与状态查询 | 使用 Runtime API，兼容入口管理台不等于已有 Runtime 页面 |
+| Agent 0:35—1:30 | 等待审批、逐项批准与事件 | 批次完整性与逐项执行不同；事件流非 Token 流 |
+| Agent 1:30—2:30 | 未知写入故障用例、uncertainCalls、核实后显式恢复 | 人工补录是已核查事实；不能伪造真实外部成功 |
+| Agent 2:30—3:00 | 原始 RAG 评测与测试汇总 | 标明真实模型小样本和本地桩的来源 |
 
-没有真实模型 Key 时，使用测试结果和预先保存、明确标注来源的演示材料。协议桩页面能展示流程，却不应冒充现场真实模型推理。不要为了三分钟演示临时改造业务系统或引入新服务。
+Runtime 当前演示可用 HTTP 客户端。API 前缀为 `/v1/runtime`：`GET /tools`、`POST /runs`、`GET /runs/{id}`、`GET /runs/{id}/events?after=0`，以及 `POST /runs/{id}/approve`、`reconcile`、`resume`、`cancel`。准确请求字段与状态限制见 [RuntimeController](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RuntimeController.java) 和 [RuntimeReconciliationHttpTest](../../aihub-rag/src/test/java/com/aihub/rag/runtime/RuntimeReconciliationHttpTest.java)。提交需要存在的 kbId；不要直接复制测试夹具 ID 当真实数据。
 
-### 10.3 现场读代码顺序
+没有真实模型 Key 时，展示标明“脚本模型 / 本地 HTTP 桩”的测试与录制材料。不要为了演示在主服务临时注入故障；使用已有隔离用例复现保存窗口。启动、配置和认证按 [README](../../README.md) 操作。
 
-1. 打开 AgentService.chat：指出 assistant 追加、逐工具结果、下一轮与无工具收尾。
-2. 打开 ConversationStore.trim：用一组被截断的调用消息说明边界。
-3. 打开 WorkflowEngine.submit / complete：指出 deadline、completedAt、提交结果三处。
-4. 打开相应反例测试：说明错误实现会破坏哪个断言。
-5. 打开 RagChatService.retrieve 与 EvalService：区分引用数量、评测排名和精排生效。
-6. 打开 RagChatService.prepare / remember / streamAnswer：说明命中先后、版本和完整流。
+### 10.4 现场读代码顺序
+
+后端路线：`WorkflowEngine.execute/submit/complete` → 迟到输出反例 → `InMemorySemanticCache` 与 `RagChatService.prepare/remember` → `AgentRuntime.prepareIntent/acceptOutcome/restoreBatch` → 网关限流与异步记录。
+
+Agent 路线：`AgentRuntime.submit/step/planning/acting` → `ToolRegistry/McpToolSource` → `executeBatch/materializeBatch` → `approve/restoreBatch/reconcile` → M1 故障测试 → `EvalService/EvalMetrics`。
+
+每次只先打开简历对应的一条控制路径，指出谁持有事实、谁提交状态、哪里会失败，再展示能抓住错误实现的断言。W7 的 `AgentService/ConversationStore` 作为协议与历史兼容补充，不再作为当前 Runtime 的源码入口。
 
 <a id="evidence"></a>
-## 11. 验证证据、已知限制与阅读顺序
+## 11. 验证证据、已知限制与练习顺序
 
-### 11.1 92 项测试的范围
+### 11.1 119 项测试的范围
 
-此前本轮会话已经执行 Maven verify，结果为 gateway 4 项、rag 88 项，失败与跳过均为 0，构建成功。源码在本次文档整理时未修改；本次复用该结果并核对测试，不为文档重复运行相同套件。
+M1 实现后已执行 `mvn verify`，gateway 4 项、rag 115 项，失败、错误与跳过均为 0，两个服务打包成功。随后加强故障用例断言并完成对应 13 项定向回归；本次仅整理文档，不修改业务源码，也不把复用结果写成重新运行。
 
 | 类别 | 数量 | 主要断言 |
 |---|---:|---|
 | Gateway 上下文 / 令牌桶 | 4 | 容器上下文、突发与补充、模型分桶、关闭限流 |
-| Agent 服务 / 记忆 / MCP 服务 / HTTP | 12 | 消息关联、错误反馈、收尾、裁剪、JSON-RPC、实际 HTTP 路径 |
-| Workflow 机制 / HTTP | 15 | 并行、分支、超时、重试、恢复、事件、入口校验 |
-| Cache / RAG 缓存 / 流结束 | 9 | 隔离、TTL/LRU、重复调用跳过、版本失效、中断不回填 |
+| W7 Agent 服务 / 记忆 / MCP 服务 / HTTP | 12 | 消息关联、错误反馈、收尾、裁剪、JSON-RPC、实际 HTTP 路径 |
+| Workflow 机制 / HTTP | 15 | 并行、分支、超时、重试、进程内恢复、事件、入口校验 |
+| Cache / RAG 缓存 / 流结束 | 9 | 隔离、TTL / LRU、重复调用跳过、版本失效、中断不回填 |
 | RAG 排名 / 切片 / 向量 / RRF | 11 | 排名窗口、精排降级、BM25 独立路径、切片与排序 |
 | Eval 机制 / 指标 / HTTP | 14 | 模式、裁判、数据集状态、排名指标、完整报告 |
+| W9 Runtime 状态 / 存储 / 注册表 / 计算器 / HTTP | 27 | 状态与预算、文件重载、审批取消、工具解析和运行接口 |
+| M1 幂等 / 工单去重 / HTTP 核实 | 27 | 保存前后故障、未知不重放、部分审批、参数冲突、核实幂等和取消语义 |
+| 合计 | 119 | 机制与接口契约，非生产容量或真实模型质量 |
 
-测试数量是回归范围的辅助说明。测试中的模型按预设响应返回，不能据此填写真实工具选择率、检索收益、用户留存、QPS 或成本节省百分比。
-
-复现测试命令，在仓库根目录执行：
+可在仓库根目录执行：
 
 ~~~sh
 mvn -B -ntp verify
 ~~~
 
-不依赖真实模型 Key 的运行机制验证和需要 Key 的质量评测应分开。真实 RAG 评测脚本见 [smoke-test-eval.ps1](../../scripts/smoke-test-eval.ps1)；它会启动/清理测试服务并进行模型调用，配置与操作步骤以 [README](../../README.md) 为准。Agent 现有 [smoke-test-agent.ps1](../../scripts/smoke-test-agent.ps1) 是链路验收脚本，不是统计任务成功率的完整评测器。
+环境要求、Windows 文件锁等问题见 [交接文档](../ROADMAP.md)。M1 的 27 项逐类证据见第 13.6 节测试清单。测试数量只是回归范围的辅助说明；面试重点应是故障位置、观察量与错误实现为何无法通过。
 
-### 11.2 容易讲过头的地方
+### 11.2 三类证据分开回答
+
+| 证据 | 当前有的结果 | 能支持什么 |
+|---|---|---|
+| 脚本模型 / 本地 HTTP 桩 + 真实文件故障测试 | 119 项自动化通过，M1 27 项 | 在给定输入和故障点下，协议、状态、幂等与恢复符合断言 |
+| 真实模型 RAG 历史小样本 | PROGRESS 记录三文档、十二片段、十问题；四模式 Recall@5=1、MRR@10=0.95；FULL 裁判正确率 1 | 链路曾完成真实调用；样本无区分度，不能说明方案收益或泛化 |
+| 代表性性能与端到端 Agent 质量 | 尚未建立基线 | 暂不填写 QPS、P95 改善、费用下降、Agent 成功率或线上可用率 |
+
+真实评测来源见 [PROGRESS](../PROGRESS.md)；本次没有重新调用真实模型。RAG 脚本见 [smoke-test-eval.ps1](../../scripts/smoke-test-eval.ps1)，它会启动 / 清理测试服务并调用模型。[smoke-test-agent.ps1](../../scripts/smoke-test-agent.ps1) 验证兼容入口链路，不是 Runtime 任务成功率评测器。
+
+### 11.3 容易讲过头的地方
 
 | 容易夸大的说法 | 准确口径 |
 |---|---|
-| “上下文严格控制在十四条” | 按完整用户轮次裁剪的软消息窗口 |
-| “Agent 真正实时逐字输出” | 当前模型轮次非流式；SSE 发送工具完成事件与最终完整答案 |
-| “支持完整 MCP” | 固定声明版本的自托管 JSON HTTP 工具子集，外部互操作待验证 |
-| “完整 Schema 校验与多租户隔离” | 注册检查、特定工具参数与知识库范围检查；无完整用户资源授权 |
-| “流式调用支持中途无损切换模型” | 输出前有备用路由；进入上游 200 泵送后不再切换 |
-| “500 必然触发熔断，Retry-After 已完全遵守” | 结果统计与等待计算尚有缺陷，详见第 8.5 节 |
-| “超时会停止所有业务副作用” | 旧 Future 返回值不再由引擎提交；插件直接写和远端副作用另论 |
-| “断点恢复支持服务重启” | 当前仅进程内保留成功结果并恢复 |
-| “入库状态机保证跨索引原子一致” | 多存储顺序写入，缺少统一发布与失败补偿 |
-| “缓存不会返回过期或错误内容” | 有版本和启发式保护，尚无强一致快照或完整语义正确性保证 |
-| “四模式都完成答案质量比较” | 当前只有 FULL 可选 judge；其他模式的答案正确率为 null |
-| “65 测试证明真实模型质量与生产吞吐” | 证明已覆盖的机制、HTTP 路径和接口契约 |
+| “Agent 都严格控制在十四条上下文” | W7 是完整用户轮次的软窗口；Runtime 保存完整消息，未做摘要压缩 |
+| “规划强制执行，四维预算绝不超额” | 计划是软提示，预算按边界检查且 Token 估算；收尾也可能失败 |
+| “工具输出是逐 Token 生成” | 两种 Agent 模型调用均非流式；SSE 是事件和最终整段答案 |
+| “MCP 已完整互操作、自动提供幂等授权” | 自托管 HTTP 子集；审批由应用控制，远端幂等键未自动转发 |
+| “审批通过或拒绝能回滚整批” | 单项批准可以先执行；整批只控制消息完整，未提供补偿 |
+| “恢复一律重试，查不到就是没执行” | 未知写入只读核实；空值仍未知；已确认结果复用，安全读取可重放 |
+| “业务工单与 Runtime 一起持久化” | 只有运行快照落文件；TicketStore 及知识库仍在内存 |
+| “所有断点恢复都跨重启” | Runtime 在目录保留时可恢复；Workflow 是进程内恢复；W7 会话不持久化 |
+| “Compose 重建后快照自然保留” | 当前未挂载 Runtime 数据卷；容器重建需另行保留或挂载目录 |
+| “文件 intent 就是 WAL、外部 exactly-once” | 全量快照替换，无独立 WAL / fsync / 多实例租约；副作用依赖业务契约 |
+| “SSE 已具备可靠消息系统的投递保证” | 事件随 run 快照保存并可按序重放，无独立持久消息日志 |
+| “完整 Schema 校验与多租户隔离” | 目前只有特定参数与知识库范围检查，无完整用户资源授权 |
+| “500 必然熔断、Retry-After 完全遵守” | 已知统计和等待缺陷见第 8.5 节，当前简历不将这些分支写成已验收成果 |
+| “限流和后台日志队列都已严格有界” | 内存限流及异步记录已实现，队列与共享配额尚需独立验收 |
+| “超时停止所有业务副作用” | 引擎隔离迟到返回值；插件直接修改和远端副作用不在撤销保证内 |
+| “索引发布和缓存有强一致事务” | 当前多存储顺序更新与版本隔离，无统一事务快照 |
+| “四模式都有可比答案正确率” | 只有 FULL 可选 judge，其他为 null；Recall@5 当前为 any-hit |
+| “测试数证明真实模型质量与高并发” | 证明覆盖的机制，容量和质量要另行测量 |
 
-### 11.3 投递前的阅读与练习顺序
+### 11.4 投递前的阅读与练习顺序
 
-- 第一遍：读第 1、2、3 节，能在不看文档时讲清项目定位与两个服务。
-- 第二遍：逐条阅读第 4—7 节，并在 IDE 中找到对应方法；每个 STAR 至少亲自跑懂一个反例测试。
-- 第三遍：让同伴只看“面试官”问题，连续追问；每层回答用“结论—机制—证据—边界”组织。
-- 第四遍：读第 8、9、11 节，练习承认当前缺口并提出有验收条件的改进方案。
+1. 先选一份简历，练第 2 章对应的三十秒与两分钟介绍，讲清问题、机制和结果。
+2. 后端优先读第 5、13.4、7、8 章；Agent 优先读第 13.2—13.4、6 章；回到第 1 章检查每条 STAR 是否都能找到源码。
+3. 每条至少亲自读懂一个反例测试：指出改错哪一行会破坏什么断言，避免只背类名。
+4. 按第 10 章连续追问，回答用“结论—机制—证据—边界”组织；再读第 9、11 章练习设计取舍。
+5. 复习部署、配置和数据保留方式，明确现场使用真模型还是桩，准备可独立重现的演示。
 
-遇到没实现的能力，可以回答：“当前没有做；我会先定义这个能力需要保证的状态与失败边界，再选方案验证。”随后给出具体设计推演，并明确它属于后续方案。无需编造生产流量、团队协作或线上事故来增加分量。
+没实现的能力，先明确“当前没有做”，再给出需要保证的状态、失败边界与验收方法。后续设计不能写成已落地成果；测试故障也不能包装为公司线上事故。
+
 
 <a id="references"></a>
 ## 12. 参考资料
@@ -1380,126 +1453,319 @@ mvn -B -ntp verify
 MCP 标准会演进；项目硬编码版本与当前规范不是同一件事。阅读协议时先固定目标版本，再检查客户端和服务端的互操作行为。
 
 <a id="runtime"></a>
-## 13. 附录 A：Agent Runtime（W9，2026-11-28 新增）
+## 13. Agent Runtime 与写入可靠性：两版简历的共同主线
 
-> 这一节回答的是「你这个项目和 RAG 有什么区别」。答案不在「我接了更多工具」，而在
-> **「我把一次任务变成了可恢复、有预算、要审批的运行对象」**。代码在 `aihub-rag/src/main/java/com/aihub/rag/runtime/`，设计细节见 `docs/design/运行时设计.md`。
+> 本章按 2026-11-29、提交 `6bb7f7c` 核对。只描述已经存在的 Runtime、M1 第一批写入可靠性与测试证据。步骤重试、补偿、跨 run 记忆及完整分布式运行时仍在后续范围。
 
-### 13.1 一句话定位
+### 13.1 两版简历怎样使用这一章
 
-> 原先是「模型说调工具，我在 `for` 循环里调，调完拼回去」。现在是「提交一个运行，运行时按状态机推进，
-> 每步落盘，预算卡住，写操作要人批，崩了能接着跑」。RAG 只是这个运行时能跑的任务之一。
+| 简历条目 | 本章入口 | 主讲的工程问题 |
+|---|---|---|
+| 高性能后端版：崩溃恢复与写入幂等 | [写入可靠性](#runtime-reliability) | 外部写入与本地检查点无法原子提交，恢复时如何避免重复效果。 |
+| Agent 工程版：运行状态与执行控制 | [运行控制](#runtime-control) | 一次任务怎样变成可查询、可暂停、可恢复、有预算的执行记录。 |
+| Agent 工程版：工具协议与并行执行 | [工具编排](#runtime-tools) | 并行计算与串行提交如何配合，完整 tool batch 怎样进入下一轮模型。 |
+| Agent 工程版：审批与未知结果恢复 | [写入可靠性](#runtime-reliability) | 审批授权怎样先于调用保存，结果未知为什么不能当成普通失败。 |
 
-### 13.2 STAR
+**STAR 主线。**场景是 Agent 调用有副作用工具，进程可能在任意检查点之间退出；任务是让调用身份、授权和恢复语义可检查；行动是引入运行状态、调用意图、业务幂等键与结果核实；结果由精确故障注入、磁盘重新加载及 HTTP 用例证明。这里的“高性能后端”讲资源与状态管理的设计，尚无压测结果支持生产吞吐承诺。
 
-| 部分 | 内容 |
+**约两分钟逐字稿：**
+
+> 我把项目的 Agent 能力从同步方法循环推进到了运行时。现在一次任务有 runId、计划、消息轨迹、预算和状态，HTTP 提交后可以查询执行进度、审批工具调用，并在进程重启后从检查点继续。
+>
+> 其中我最重视的是写工具的恢复边界。例如工单已经创建，但保存执行结果时进程退出，如果只从上一份消息重新调用，就可能创建两张工单。因此我用运行 ID 和工具调用 ID 生成稳定幂等键，调用前先保存执行意图，调用后保存确认结果。
+>
+> 重启发现有意图但没有结果时，我把它标为结果未知，暂停后续模型决策。恢复优先通过工具的只读查询确认原结果；查不到就保留未知，由人工核实，不能把查不到当成确定没执行。确认结果以后，先按原顺序补齐整批 tool 消息，再允许请求模型。
+>
+> 审批也沿着这个边界处理。授权决定先保存，部分审批重启后保留未批准项，已经完成的调用不重复执行。即使用户取消运行，未知写入仍然允许补充核实事实，但不会因此恢复执行。
+>
+> 我用真实文件快照和脚本化模型注入保存前、保存后的故障，验证无授权不执行、未知结果不重放、旧批次不半填。当前文件存储没有 WAL 和多实例租约，示例工单存储仍是内存，所以我把保证限定在已提交检查点的恢复与工具声明的业务幂等边界内。
+
+<a id="runtime-control"></a>
+
+### 13.2 运行状态与执行控制
+
+#### 13.2.1 从方法调用到运行记录
+
+`POST /v1/agent/chat` 是原有同步入口；新的 `POST /v1/runtime/runs` 创建 `AgentRun` 后异步推进，返回 `202 + RunView`。新能力集中在 Runtime，不应把它和旧入口的行为混为一谈。
+
+核心代码：[AgentRun](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRun.java#L25)、[RunState](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RunState.java)、[RuntimeController](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RuntimeController.java#L86)、[RunView](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RunView.java#L12)。
+
+| 内容 | 当前实现 |
 |---|---|
-| S | 工具调用循环跑通了，但状态活在调用栈里：进程崩了要重来；只有「最多 5 轮」，一轮能调 10 个工具、每个返回 5KB；写操作谁批准没有定义；用户提交后只能等一个 HTTP 响应，中途无法介入 |
-| T | 把「一次任务」变成可观察、可中断、可恢复的对象；给执行加上硬预算；给写操作加上人工确认 |
-| A | 运行状态机 + 每步检查点（tmp + 原子替换）；启动扫描非终态运行 → `INTERRUPTED` → `resume` 从断点继续；显式计划（提示临时注入、不落库）；四维预算 + 去 tools 强制收尾；`sideEffect` 工具整批挂起审批、按原序回填；并行工具执行 + 顺序回填 |
-| R | 运行时 21 项 + HTTP 端到端 2 项回归：审批前零副作用、逆序审批后回填顺序不变、预算耗尽必给答案、重启后不重新规划且原消息保留。**真实模型任务成功率仍未测** |
+| 身份与消息 | `id/kbId/question/conversationId`，以及持久化的 `messages`。每次 submit 建立新消息；conversationId 目前只是元数据，不会自动加载旧 run 记忆。 |
+| 计划 | `plan` 保存最多五步，当前步骤通过 `PlanStep` 的 pending 状态查找。 |
+| 工具进度 | `pendingApprovals` 保存尚未处理的审批；`pendingResults` 保存尚未整批回填的结果；`toolExecutions` 保存意图与确认结果。 |
+| 预算 | 模型调用数、工具调用数、估算 token 与墙钟耗时。 |
+| 观察 | 当前状态、答案、错误、运行事件与时间。RunView 隐藏完整 messages，但返回核实未知调用所需的参数和幂等键。 |
+| 互斥 | 每 run 一把不持久化的 `ReentrantLock`，重载后重新创建；这只约束单 JVM 的驱动。 |
 
-### 13.3 两分钟口述
+主状态是 `QUEUED → PLANNING → ACTING`，正常完成为 `SUCCEEDED`，确定执行异常可进入 `FAILED`，用户取消为 `CANCELLED`，预算耗尽为 `EXPIRED`。需要审批时进入 `WAITING_APPROVAL`；进程恢复或检查点异常可能进入 `INTERRUPTED`；未确认写入进入 `NEEDS_RECONCILE`。
 
-> Agent 那部分我解决的是「协议正确」，但跑起来以后还有四个问题没答：崩了怎么办、花超了怎么办、
-> 写操作谁批准、用户怎么在中途介入。所以我把「一次任务」抽成了一个运行对象。
->
-> 它有状态机：排队、规划、执行、等审批、终态。每次状态转换都会把整个检查点落盘——消息轨迹、计划、
-> 预算消耗、事件，一个 run 一个 JSON，写临时文件再原子替换，所以不会留下半截文件。
->
-> 崩溃恢复我做得很克制：重启时扫描到非终态的运行，**不自动重跑**，而是标记成 `INTERRUPTED` 并留一条事件。
-> 因为节点可能有副作用，自动重放等于重复下单。要恢复得显式调 `resume`，从最后一个检查点继续，
-> 已经执行过的工具不会重跑。这是快照式恢复，不是 WAL，我也不声称 exactly-once。
->
-> 预算我做了四个维度：模型调用数、工具调用数、token 估算、墙钟。耗尽不是抛异常，而是去掉 tools
-> 再问一次拿到收尾答案，状态记 `EXPIRED`——和 `FAILED` 分开，因为任务没出错，只是被截断了。
->
-> 审批这块有个细节：一批里只要有一个调用要审批，我就**整批挂起**。否则会出现「工单已创建、
-> 第二张待审批」的半批副作用，回滚语义没法定义。审批期间不写任何 tool 消息，等整批都批完，
-> 再按模型给出的调用顺序一次性回填，保证 `tool_call_id` 还是配对的。
->
-> 这些都用脚本化模型离线测了：审批前工单数为零、逆序审批后回填顺序仍是 c1、c2、预算耗尽时最后一次请求不带 tools。
+`transition` 本身只是修改状态和时间，不负责验证全部合法转换，也不自动写磁盘；操作入口与驱动控制条件，`checkpoint` 负责保存。准确的说法是“状态转换由运行时集中控制并在关键边界保存检查点”。
 
-### 13.4 追问链 A：这不就是个 while 循环加了个数据库？
+#### 13.2.2 单一驱动与计划的真实作用
 
-**第一层：为什么不能就在原来的循环里加个保存？**
+`AgentRuntime` 使用四个 driver 线程和四个 tool worker 线程。驱动拿住 run.lock，解析一次工具集合，再循环执行 step；审批和恢复使用 tryLock，拿不到锁立即报状态冲突，取消则尝试等待最多 300ms，失败时保留取消标记，由驱动在下一边界处理。模型调用期间持锁，因此取消不保证立即停止远端生成。
 
-> 加保存只能解决「崩了以后能看到历史」，解决不了「崩了以后能接着跑」。接着跑要求每一步的状态都是自洽的：
-> 消息成对、计划进度、预算消耗、待审批批次都得在同一个检查点里。这已经是状态机，不是循环了。
-> 而且审批必须能把执行挂起再唤醒，循环没有「暂停」这个状态。
+下面是 [AgentRuntime.step](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java#L363) 的源码节选：
 
-**第二层：这和工作流引擎有什么区别，是不是重复建设？**
+```java
+if (state.terminal() || state == RunState.WAITING_APPROVAL || state == RunState.INTERRUPTED
+        || state == RunState.NEEDS_RECONCILE) {
+    return false;
+}
+// 恢复必须先补齐旧批次；预算收尾和下一轮模型都不能跨过未配对调用。
+if (!unresolvedCalls(run).isEmpty()) {
+    return restoreBatch(run, available);
+}
+if (run.plan == null) {
+    return planning(run);
+}
+return acting(run, available);
+```
 
-> 控制流归属不同。工作流由用户提交的 DSL 决定下一步，引擎按图调度；Agent 由模型逐轮决定调什么工具。
-> 我没有让两套调度器控制同一次执行。如果以后要跑「Agent 作为一个工作流节点」，边界应该是：图管这个节点的
-> 生命周期，节点内部的工具决策归 Agent。
+控制权在这一个入口中：未处理的旧批次优先于规划、预算收尾和下一轮模型。这不仅是恢复优化，也是协议约束。
 
-**第三层：那你为什么不直接用成熟的工作流/Agent 框架？**
+规划器要求模型返回 steps JSON，解析失败退化为一个步骤，最多保留五步；执行请求临时注入当前步骤提示，不把这条提示落进历史 messages。计划目前是**软提示和进度展示**：模型可以选择其他工具，`markStepDone` 按工具名匹配待处理步骤，工具失败或拒绝结果也可能推进显示进度。它不能证明步骤的业务目标完成，也没有重规划、Reflection 或基于证据的完成判定。
 
-> 个人项目的目的之一就是把状态机和失败语义写明白，所以先做一个范围有限的内存+文件版本。代价是没有
-> 多实例接管、没有持久化队列。真实业务里我会先比较框架的恢复语义和运维成本，再决定替换哪一层。
+#### 13.2.3 四维预算怎样解释
 
-### 13.5 追问链 B：你的「崩溃恢复」到底保证什么？
+[RuntimeSettings](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RuntimeSettings.java) 默认是模型调用 8 次、工具调用 8 次、估算 token 16000、总时长 120000ms。`acting` 在下一轮模型请求前检查；规划请求计入计数，但不会先经过同一处预算检查。审批执行和旧批次恢复也不是逐工具硬预留额度。
 
-**第一层：重启后能保证一条事件都不丢吗？**
+预算耗尽时去掉 tools 再尝试一次收尾，随后写 `EXPIRED`；收尾失败会留下 error，不能声称一定有最终答案。因此预算是检查点上的受控限制，不是绝不超过的账单配额：一批工具可能超过工具数上限，收尾还会增加一次模型调用。token 用序列化字符数除以四粗估，不能解释为 tokenizer 精确计算。总时长基于墙钟且检查发生在边界，不是对正在运行的每个远端请求施加硬截止时间。
 
-> 不能。检查点是文件快照，原子替换保证不会读到半截 JSON，但没有逐事件 fsync，也没有 WAL。
-> 最坏情况是丢掉最后一个未完成步骤，回到上一个已提交检查点。这个边界我写在设计文档里，
-> 不会说成「可靠消息」。
+Runtime 目前全量重发本 run 的 messages，**没有套用 W7 的十四条消息窗口，也没有摘要压缩或跨 run 长期记忆**。简历中“运行控制”应对应状态、计划与预算，不应把旧 ConversationStore 的裁剪写成 Runtime 已实现能力。
 
-**第二层：恢复会不会重复执行工具？**
+<a id="runtime-tools"></a>
 
-> 会，在「工具已经执行、结果还没落盘」这个窗口里会。消息级别的恢复能保证已回填的工具不重跑，
-> 但外部副作用没法撤销。所以写工具必须带业务幂等键——`(runId, toolCallId)` 去做重是下一步，
-> 现在没有，我不会声称已经幂等。
+### 13.3 工具协议与并行执行
 
-**第三层：为什么恢复要人工触发，不能自动？**
+#### 13.3.1 工具接口、来源与真实安全边界
 
-> 因为自动重放有副作用的节点等于替用户做决定。标记 `INTERRUPTED` 并留下事件，是让调用方
-> 明确知道「这条运行上次没跑完」，再决定是恢复还是放弃。
+[RuntimeTool](../../aihub-rag/src/main/java/com/aihub/rag/runtime/RuntimeTool.java) 暴露 `spec/execute/recoverResult`；[ToolRegistry](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolRegistry.java) 合并来源工具和内置工具，来源优先、内置兜底。一次 drive 内使用同一份工具表，后续 drive 或审批重新解析，因此工具来源和审批策略可能变化。
 
-### 13.6 追问链 C：审批为什么要整批挂起？
+`ToolSpec` 包含工具名、说明、参数 JSON Schema 和副作用标记。当前会解析参数 JSON，并由具体工具校验业务字段；未实现通用 JSON Schema validator。工具声明 schema 不等于运行时完整验证了 schema。
 
-**第一层：一个个审批不是更灵活吗？**
+MCP 由 [McpToolSource](../../aihub-rag/src/main/java/com/aihub/rag/runtime/tools/McpToolSource.java#L49) 适配到 RuntimeTool，协议握手与调用仍由 McpClient 处理。当前适配器把远端工具的 sideEffect 标为 false，未知远端写工具需要在 `approvalTools` 中配置审批；不能声称能自动识别所有 MCP 副作用。适配器目前也没有把 ToolContext 的幂等键自动转成 MCP 参数，不能据此宣称所有远端工具都支持幂等写入。
 
-> 灵活但危险。模型一批返回两个写调用，如果我只挂起第二个、执行第一个，用户拒绝第二个时，
-> 第一个的副作用已经在外面了。我又没有补偿事务。所以选择整批挂起，代价是审批交互变多。
+#### 13.3.2 并行计算，集中提交
 
-**第二层：审批期间为什么不先把已批准的结果写进消息？**
+一轮 assistant 返回多个 tool_calls 时，先检查 ID 非空、批内唯一，而且不与整个 run 历史调用复用；被拒绝的 ID 也在历史范围。assistant 消息原样进入 messages。
 
-> 协议要求 tool 消息成组对应 assistant 的 tool_calls。先写一半，下一次请求里就会出现
-> 「有调用没有结果」的历史，上游会直接报错。所以批准结果先暂存在 `pendingResults`，
-> 整批批完再按原序一次性回填。
+没有调用需要审批时，driver 先逐项保存 intent，然后按配置将 invoke 提交给 worker；worker 只返回 `ToolOutcome`，不直接追加消息或保存 AgentRun。driver 按调用顺序等待结果、保存确认记录，最后回填整批消息。它能并行独立工具调用，但没有解析工具之间的参数依赖，也不是异步完成一个就立即追加一个消息。
 
-**第三层：模型被拒绝以后会不会一直重试？**
+源码入口：[executeBatch](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java#L500)、[materializeBatch](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java#L812)。整批回填的关键节选是：
 
-> 可能。我把拒绝写成工具结果（`用户拒绝执行该操作：<备注>`），并在系统提示里要求它不要重复尝试、
-> 改为向用户说明。但这只是提示词约束，不是硬保证；真正兜底的是工具预算和轮次预算。
+```java
+List<Map<String, Object>> calls = unresolvedCalls(run);
+if (calls.stream().anyMatch(call -> !run.pendingResults.containsKey(callId(call)))) {
+    throw new IllegalStateException("工具批次结果尚未完整，禁止回填半批消息");
+}
+for (Map<String, Object> call : calls) {
+    String result = run.pendingResults.get(callId(call));
+    run.messages.add(toolMessage(call, result));
+    run.markStepDone(callName(call));
+    run.event("tool_result", callName(call) + " -> " + preview(result));
+}
+run.pendingResults.clear();
+```
 
-### 13.7 追问链 D：预算为什么允许「超一点」？
+`toolMessage` 用原始 call ID 设置 `tool_call_id`。这里保持的是调用与结果的对应关系，以及当前实现选择的原调用顺序。检查点允许保留“assistant 已请求、工具仍待处理”的挂起批次；不应把它直接发给下一次模型请求。真正的协议不变量是：**任何进入下一轮模型的批次已经完整回填**。
 
-**第一层：说好 8 次，为什么可能 9 次？**
+#### 13.3.3 审批挂起与模型流式输出
 
-> 因为在每轮开始前检查。预算耗尽时要再请求一次模型才能拿到收尾答案，这一次是额外消耗。
-> 一批并行工具也可能一次超出批次大小。这是刻意的取舍：宁可多花一次调用得到一个答案，
-> 也不要让运行停在没有答案的中间态。
+一批中只要有一个调用需要审批，就把整批 ID 放进 pendingApprovals，保存 WAITING_APPROVAL。初次挂起之前整批都不执行；之后人工可以逐个处理，已批准的调用会立即执行，结果暂存在 pendingResults。所有项处理完才回填 tool 消息。这不是所有调用全部批准后才开始执行，也不提供“后续拒绝撤销之前已批准写入”的事务语义。
 
-**第二层：那预算还算硬约束吗？**
+Runtime 的模型请求是 `stream=false`。SSE 输出的是运行、审批、工具和核实事件，不是模型逐 token 的实时正文。事件跟随 run 快照保存，`after/Last-Event-ID` 可重读已保存事件；没有独立可靠消息日志，也不保证未落盘事件在崩溃后仍存在。
 
-> 算「有界的软约束」：上界是 `上限 + 1 次收尾 + 一批工具数`，不会无限增长。要严格不超，
-> 就得在批次执行前逐个扣减并可能丢弃模型已经请求的调用，语义会更别扭。
+<a id="runtime-reliability"></a>
 
-**第三层：token 预算是准的吗？**
+### 13.4 崩溃恢复、审批与写入幂等
 
-> 不准，是按请求/响应 JSON 字符数除以 4 粗估的，只用来拦住「上下文滚雪球」，不能拿去计费。
-> 真要计费得用上游返回的 usage，并且定义缺失时的对账规则——那是另一套工程。
+#### 13.4.1 难点是两个系统之间的未知窗口
 
-### 13.8 这一节不能说的话
+业务工具完成写入，与运行时保存结果，是两个独立动作。没有共同事务时，调用返回失败或本地保存失败，都不能证明业务没有生效。M1 第一批采用“持久化意图—调用—确认结果”的顺序，把无法判断的窗口显式保留下来。
 
-| 别说 | 要说 |
+```text
+接收模型调用 → 验证 call ID → 人工授权（若需要）
+    → 保存 INTENT + 调用身份/参数/幂等键
+    → execute
+    → 保存 RESULT ──整批齐全──→ 回填 tool 消息 → 保存检查点 → 下一轮模型
+        └─ 写入结果不能确认 ──→ UNKNOWN / NEEDS_RECONCILE
+                                  → 只读核实或人工提交已核查事实
+```
+
+执行记录 [ToolExecution](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolExecution.java) 保存 `toolCallId/toolName/arguments/idempotencyKey/sideEffect/status/result`。INTENT 表示已准备调用，RESULT 表示有已确认结果，UNKNOWN 表示执行结果仍不确定。记录里的 sideEffect 采用当前审批判定，因而也覆盖被配置为需要审批的只读工具，是保守的恢复分类。
+
+#### 13.4.2 幂等键的身份与业务实现
+
+[ToolContext.forCall](../../aihub-rag/src/main/java/com/aihub/rag/runtime/ToolContext.java#L21) 使用 `SHA-256(runId + "\0" + toolCallId)` 生成键。分隔符明确两个身份字段的边界；模型参数不能覆盖此键。相同 run/call 得到相同键，不同 call 即使参数相同也代表不同调用。它不是按自然语言意图或参数内容做语义去重。
+
+[TicketStore.create](../../aihub-rag/src/main/java/com/aihub/rag/runtime/tools/TicketStore.java#L40) 用 ConcurrentHashMap.computeIfAbsent 按 key 原子创建并记录标准化参数；已存在时检查参数一致，避免同一个 key 被挪用到另一项操作。[CreateTicketTool](../../aihub-rag/src/main/java/com/aihub/rag/runtime/tools/CreateTicketTool.java#L49) 在创建和核实时共用参数归一化逻辑；`recoverResult` 只查询既有记录，不调用 create。
+
+这里的保证有严格范围：TicketStore 仍是内存，去重表和工单一起随进程丢失。测试重建 Runtime 与 FileRunStore、但保留独立业务存储，用来模拟业务系统仍保有写入事实；不能把这种夹具解释为同一个 Java 进程重启后内存工单还在。真正重新启动全部应用后，查不到内存记录时只能保留 UNKNOWN。未来持久化业务存储需要以唯一约束和业务事务共同保证 key 与结果，不能仅持久化 Runtime 的 key 就宣称实现外部 exactly-once。
+
+#### 13.4.3 保存异常与工具异常必须分开
+
+[prepareIntent](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java#L540) 在 driver 内写 ToolExecution、计数和 tool_intent 事件，再 checkpoint；只有这个调用成功返回才进入 execute。参数 JSON 解析失败发生在调用前，可保存确定的失败结果；写工具执行中抛异常则保守标记 unknown，因为它可能已经写入后才断连。
+
+[acceptOutcome](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java#L591) 保存确认结果。如果 checkpoint 失败，会撤回当前内存中未能确认落盘的结果，暂停运行。`CheckpointFailure` 在 driver 中单独捕获，停止推进，不再次写 FAILED 覆盖磁盘证据。这样同时覆盖“替换前失败”和“替换已完成但调用方收到异常”两种情况；重建 store 后应以实际已提交快照为准。
+
+intent 是随快照提交的记录，不是独立 WAL。FileRunStore 使用 `id.json.tmp → id.json` 原子替换，不支持时降级普通替换；没有逐事件 fsync、跨文件事务、多实例锁或租约。准确承诺是从最后成功提交的快照恢复，不是所有断电点都不丢失数据。
+
+#### 13.4.4 恢复顺序与部分审批
+
+[recover](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java#L117) 扫描所有非终态，包含 WAITING_APPROVAL：存在未确认写入进入 NEEDS_RECONCILE；只有尚未处理审批的批次继续等待；其余中断运行标记 INTERRUPTED。启动扫描本身不执行工具。
+
+用户显式 resume 后，[restoreBatch](../../aihub-rag/src/main/java/com/aihub/rag/runtime/AgentRuntime.java#L620) 先处理最后一个未回填批次：
+
+1. 已有 RESULT：复用结果，移除对应已处理审批，不再执行、不增加核实调用的 toolCalls。
+2. 已拒绝结果或仍待审批：保留原决定，不因恢复跳过人工授权。
+3. 旧意图是只读，但当前工具或配置要求审批：重新进入待审批，旧宽松策略不能绕过新要求。
+4. 未确认写入：只调用工具的 recoverResult。返回空值表示无法确认，不表示确定没执行；继续 NEEDS_RECONCILE。
+5. 确认可安全重读的未完成只读调用：允许重新执行。
+6. 仍有未知写入就暂停；仍有待审批项则回 WAITING_APPROVAL；只有全部有结果才回填整批并继续。
+
+人工 `POST /runs/{id}/reconcile` 提交已核查结果，依赖当前 API 认证和操作人的真实核查，不自动审计外部业务。相同结果重提幂等，不允许覆盖已确认记录。记录事实后仍需显式 resume。取消后的未知调用也允许补充事实，但保持 CANCELLED，不启动模型或新写入。
+
+#### 13.4.5 崩溃点与恢复决策
+
+| 崩溃或故障点 | 可读到的证据 | 正确动作 |
+|---|---|---|
+| intent 保存前失败 | 原待审批快照，没有新 intent | 本次工具绝不执行；不能用保存异常生成“工具已失败”的模型结果。 |
+| intent 已保存，尚未调用 | 有 intent、无 result | 无法从快照区分是否调用过，保守 UNKNOWN，不自动写入。 |
+| 业务已写，结果未保存 | 有 intent、业务可能有原记录 | 按幂等键只读查原结果；查不到仍待人工。 |
+| result 已提交，调用方收到保存异常 | 新磁盘快照可能有 RESULT | 重新加载确认结果后复用，不用通用 FAILED 覆盖。 |
+| 全部结果已存，尚未回填消息 | 多条 RESULT、无整批 tool 消息 | 仅补齐整批，保存后再请求模型，不重复业务操作。 |
+| 两项审批只处理了第二项 | 第二项结果、第一项待审批 | 保留第一项授权要求；最终仍按第一、第二项顺序回填。 |
+| 取消时有未知写入 | CANCELLED 与未确认调用记录 | 允许补充已核查事实，运行保持取消。 |
+
+### 13.5 分层追问与详细参考回答
+
+#### 追问链一：运行时究竟比 while 循环多了什么
+
+**第一层：你不还是在循环调用模型吗？**
+
+> 执行机制确实仍然是循环，关键变化是执行事实不再只存在于方法栈。一次任务有稳定身份、可保存的轨迹、审批和预算状态，并由一个驱动入口决定是否推进。调用方能够在 HTTP 返回之后查询、核实和恢复。它还不等于完整生产运行时，但已经把执行生命周期变成了显式合同。
+
+**第二层：计划是否真正约束执行顺序？**
+
+> 当前是软计划。模型先生成步骤，我把当前步骤提示注入请求，并按工具名更新展示进度；它不会阻止模型选择其他工具。步骤显示 done 也不代表业务目标已验证完成。要做严格 plan-and-execute，需要明确步骤输入输出、成功证据和偏离处理，这些尚未实现，所以简历写“显式计划与进度”，不写“自主重规划”。
+
+**第三层：同一个 conversationId 能跨 run 延续记忆吗？**
+
+> 目前不行。Runtime submit 总是新建系统和用户消息，conversationId 被保存为元数据；旧同步 Agent 的 ConversationStore 不会自动注入 Runtime。当前持久化的是一个 run 的轨迹，不是跨 run 记忆系统。这个区别必须与前面 W7 轮次裁剪分开讲。
+
+#### 追问链二：预算为什么不是硬上限
+
+**第一层：你有四维预算，为什么仍可能超额？**
+
+> 检查在 acting 的边界上，不是每次远端请求之前原子预留。规划、同轮多工具、审批以及一次收尾都影响实际消耗。token 又只是字符近似，因此它提供受控停止机制，而不承担精确计费。若承诺硬配额，需要统一所有调用入口的预留、结算和取消语义；当前没有这个承诺。
+
+**第二层：EXPIRED 和 FAILED 有什么区别？**
+
+> EXPIRED 表示运行达到配置预算，属于执行控制结束；FAILED 表示确定的运行异常。这样统计不会把预算策略与程序错误混在一起。未知写入又是第三类，必须进入 NEEDS_RECONCILE，不能用 FAILED 或预算收尾跳过它。旧批次未配对时，运行时先恢复批次，尚不能直接请求模型总结。
+
+**第三层：到总时长就能立即停止吗？**
+
+> 不能。当前时长在步骤边界检查，模型和工具仍可能在阻塞调用中。取消也是边界生效，不保证撤销已发出的远端请求。它控制继续推进，而不是提供远端强制终止；如果业务要求硬截止，需要在具体 HTTP 与工具边界落实取消和超时。
+
+#### 追问链三：并行工具与协议完整性
+
+**第一层：既然工具能并行，为什么结果还按原顺序提交？**
+
+> 计算并行与消息提交顺序是两个问题。worker 返回结果，driver 保存执行事实，然后按原调用列表构造 tool_call_id 对应的结果。这样观察和重放顺序稳定，也避免并发修改消息集合。最重要的不变量是每项都有匹配结果；固定原序是当前实现选择，不应解释成所有协议都强制结果按这一顺序到达。
+
+**第二层：工具 B 需要工具 A 的结果怎么办？**
+
+> 当前平坦 tool_calls 没有依赖图分析，默认一批调用可独立执行。如果 B 依赖 A，应由模型下一轮在拿到 A 结果后再调用 B，或者使用已定义的工作流。当前不能把“同轮并行”写成“自动解析依赖 DAG”；那是另一项需要单独验证的能力。
+
+**第三层：SSE 是模型生成过程的 token 流吗？**
+
+> Runtime 是运行事件流，模型请求仍然是非流式的。可以看到计划、工具、审批和核实事件，但不会逐 token 输出模型答案。网关与普通 RAG 有自己的流式链路，不能把那条链路的能力直接算到 Runtime 入口上。
+
+#### 追问链四：审批为什么按整批挂起
+
+**第一层：只审批写工具不就够了吗，为什么只读项也挂起？**
+
+> 当前选择先把整批挂起，避免审批尚未展示时其他项已经执行，并保持一批调用的处理入口清楚。随后按项审批或拒绝，结果暂存在 pendingResults，最后统一回填。这个策略保守且容易验证，但会让本可独立执行的只读项等待，属于当前实现的效率取舍。
+
+**第二层：是不是全部通过后才执行，任意拒绝就全部撤销？**
+
+> 不是。初次挂起时整批未执行；人工之后批准一项，它就可以立即执行，只是消息尚未整批回填。后面的拒绝不能撤销之前已批准的业务效果。当前没有补偿动作或事务回滚，审批和消息批次完整性必须分开说明。
+
+**第三层：批准第二项后崩溃，第一项还没批准，怎样恢复？**
+
+> 第二项有 RESULT 就复用；只有 intent 就先核实，绝不再执行。第一项仍在 pendingApprovals，恢复不能替它授权。全部处理完后，根据最初 assistant 的调用顺序构造第一、第二项消息。对应的部分审批恢复测试检查了未授权项保留、已完成项不重复和回填顺序。
+
+#### 追问链五：幂等键与 exactly-once
+
+**第一层：为什么用 runId 和 toolCallId，不直接对参数求 hash？**
+
+> 参数相同不等于同一次操作，用户可能确实要创建两条相同记录。调用身份需要在恢复时稳定，但不同操作仍然独立，所以以 runId 和 callId 生成键。模型不能提供这个键；调用 ID 必须非空且在 run 历史唯一，否则相同键可能绑定不同操作。
+
+**第二层：同 key 换了参数怎么办？**
+
+> 业务侧保存首次标准化参数，后续复用先比较参数，不一致直接拒绝。当前 TicketStore 在同一 JVM 内用 computeIfAbsent 按键创建，CreateTicketTool 的执行与查询共用归一化逻辑。若换成数据库，创建效果和 key 绑定应处于同一事务，并配唯一约束，不能做先查再无保护地插入。
+
+**第三层：所以你实现了 exactly-once？**
+
+> 没有。Runtime 能持久化调用身份与已确认结果，业务工具提供其边界内的幂等；外部系统如果不支持这个键，Runtime 无法凭空保证它只写一次。当前内存工单连跨重启去重都不支持。因此我承诺未知时不静默重放、已确认结果可复用，而不是承诺所有副作用恰好一次。
+
+#### 追问链六：未知结果为什么不能当失败
+
+**第一层：工具抛异常，直接让模型重试为什么危险？**
+
+> 异常可能发生在业务提交之后，例如工单已经保存，但响应连接断了。把异常变成“确定失败”会鼓励模型再次创建。当前写工具异常进入 UNKNOWN，暂停下一轮决策；只有可以确认尚未调用的 JSON 参数解析失败，才直接形成确定的失败结果。
+
+**第二层：recoverResult 查不到，为什么不再次执行？**
+
+> 查不到可能是查询暂时不可用、业务记录未暴露、适配器没有实现查询，或示例内存存储已经丢失。空结果的契约是无法确认，不是确定没写过。没有更强证据时保持 UNKNOWN，由人工核实业务系统。可用性有所牺牲，但比静默产生第二次写入更符合当前约束。
+
+**第三层：如果连结果快照都保存失败呢？**
+
+> 保存异常不一定代表磁盘没有提交，可能原子替换已完成后才向调用者报错。因此运行时把它归为检查点故障，停止执行，不再写通用 FAILED 覆盖原凭证。恢复时重新读取磁盘：若已有 RESULT 就复用，否则依据 intent 核实。测试分别注入替换前和替换后的异常，验证这两个分支。
+
+#### 追问链七：取消、人工核实与策略变化
+
+**第一层：用户取消以后，未知写入还管不管？**
+
+> 取消控制未来执行，不代表过去的副作用消失。当前允许给 CANCELLED 中的未知调用补充已核查结果，但保持取消终态，不调模型、不执行工具，也不会隐式 resume。这样既尊重取消，又给已发生效果保留事实记录出口。
+
+**第二层：人工随便写一个 result 就算核实了吗？**
+
+> 接口依赖原来的认证边界和操作人的真实核查，当前没有外部自动审计。它记录“操作人提交的已核查事实”，不能宣称 API 自己证明了远端成功。同结果重复提交幂等，不同结果不能覆盖已确认记录；需要更高可信度的业务，应接入权威查询或可验证凭证，那是后续工作。
+
+**第三层：重启后审批策略变严格，旧运行会不会绕过？**
+
+> 恢复时会同时看旧记录和当前工具要求。旧意图为只读，但当前配置要求审批，就先重新挂起，不走自动重读分支。当前有 changedApprovalPolicyCannotBeBypassedOnResume 用例验证恢复前执行次数为零。反过来，旧写入即使当前策略放宽，也继续按旧的未知写入核实，不靠放宽策略把未知变成可重放。
+
+#### 追问链八：文件检查点与测试证明范围
+
+**第一层：你的 intent log 是 WAL 吗？**
+
+> 不是。intent 作为 ToolExecution 和事件随整个 run JSON 快照保存，成功保存先于调用；没有独立追加日志和逐条 fsync。临时文件替换主要防止普通写入过程中留下半截目标 JSON，文件系统不支持原子替换时还有降级路径。因此它支持已提交快照上的进程恢复，不提供完整数据库级持久性承诺。
+
+**第二层：测试“重启”有没有真的重建业务存储？**
+
+> 测试重建了 FileRunStore 和 AgentRuntime，从磁盘读取新的 AgentRun，而业务记录用独立存储保留，模拟远端系统仍保存写入事实。示例 TicketStore 本身是内存；把它也重建后，不能再证明原记录存在，只能停在 UNKNOWN。这个区别是结果查询测试的证据边界，不能省略。
+
+**第三层：这些测试能说明模型会正确完成任务吗？**
+
+> 不能。脚本化 ChatModel 和本地 HTTP 模型桩让异常位置可控，证明的是运行状态、调用协议和恢复决策。真实模型任务成功率、工具参数正确率、耗时和费用需要另一组固定任务评测。运行时正确性和模型选择质量是两个证据层，简历里应分别表达。
+
+### 13.6 源码与测试复习清单
+
+优先读 `AgentRuntime.step → acting → prepareIntent/invoke/acceptOutcome → restoreBatch → materializeBatch`，再读 `ToolContext/ToolExecution` 和 `TicketStore`。这条顺序能够把“运行控制—工具协议—写入可靠性”串成一个控制路径。
+
+| 测试位置 | 重点用例与证明内容 |
 |---|---|
-| 支持分布式/多实例运行 | 单机文件快照；多实例下同一 run 可能被两个进程驱动，需要租约（未实现） |
-| 崩溃后一条不丢、exactly-once | 回到最后一个检查点；最坏丢一个未完成步骤；副作用可能重复 |
-| 写工具已经幂等 | 幂等键是下一步；现在只做了审批 |
-| 取消会立刻停止模型生成 | 只是本地不再采纳结果，远端可能仍在生成、仍在计费 |
-| 运行时证明 Agent 效果好 | 证明的是状态机、预算、审批、恢复这些机制；真实任务成功率未测 |
+| [AgentRuntimeTest](../../aihub-rag/src/test/java/com/aihub/rag/runtime/AgentRuntimeTest.java) | 规划退化、工具顺序与配对、预算收尾、审批和取消、RunView 隐藏消息；共 13 项。 |
+| [RunStoreRecoveryTest](../../aihub-rag/src/test/java/com/aihub/rag/runtime/RunStoreRecoveryTest.java) | 快照往返、新 store 重新加载、中断恢复和终态保留；共 4 项。 |
+| [RuntimeIdempotencyTest](../../aihub-rag/src/test/java/com/aihub/rag/runtime/RuntimeIdempotencyTest.java) | intent 保存前失败不执行；写成功结果未保存只读核实；结果已提交后异常不覆盖；部分审批重启；未知暂停；策略变严格后重新审批；取消后核实；共 13 项。 |
+| [TicketStoreIdempotencyTest](../../aihub-rag/src/test/java/com/aihub/rag/runtime/tools/TicketStoreIdempotencyTest.java) | 同 key 并发只创建一条、异参拒绝、不同 key 独立、只读查询与参数归一化；共 8 项。 |
+| [RuntimeReconciliationHttpTest](../../aihub-rag/src/test/java/com/aihub/rag/runtime/RuntimeReconciliationHttpTest.java) | HTTP 未知调用展示、缺参数 400、错状态 409、确认幂等、取消保持终态、显式 resume 和事件读取；共 6 项。 |
+
+故障测试使用真实文件快照，在 `save` 调用前或提交后注入一次异常，再重新加载文件；它比只检查旧内存对象更能支持恢复结论。测试结果证明的是明确场景，不能换算为线上可用率。
+
+**现场回答的范围检查：**当前可以展开讲 Runtime 状态机、Checkpoint、ReentrantLock、ExecutorService/Future、Function Calling、MCP 适配、整批 tool 回填、Human-in-the-loop 审批、幂等键、意图记录、未知结果核实与故障注入。尚未实现的通用步骤重试、Saga 补偿、精确 token 硬预算、完整 schema 校验、跨 run 记忆、多实例租约和外部 exactly-once，应按后续设计回答。
